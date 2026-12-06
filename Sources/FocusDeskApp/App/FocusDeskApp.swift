@@ -6,6 +6,7 @@ import SwiftData
 struct FocusDeskApp: App {
     @NSApplicationDelegateAdaptor(FocusDeskAppDelegate.self) private var appDelegate
     @State private var workspace: WorkspaceBootstrap
+    private let preferences: UserDefaults
     #if FOCUS_DESK_UPDATES
     @State private var updates = AppUpdateService()
     #endif
@@ -16,10 +17,13 @@ struct FocusDeskApp: App {
     @MainActor
     init() {
         #if DEBUG
-        let preview = ActivityPreview.isActive
+        let preview = ActivityPreview.isActive || FlowPreview.isActive
+        preferences = FlowPreview.isActive ? FlowPreview.preferences : .standard
         #else
         let preview = false
+        preferences = .standard
         #endif
+        _isDarkTheme = AppStorage(wrappedValue: false, "isDarkTheme", store: preferences)
         _workspace = State(initialValue: WorkspaceBootstrap(preview: preview))
         NSApplication.shared.setActivationPolicy(.regular)
         #if SWIFT_PACKAGE
@@ -62,6 +66,7 @@ struct FocusDeskApp: App {
         #if (DEBUG && !FOCUS_DESK_UPDATES) || FOCUS_DESK_PERSONAL
         Settings {
             OpenAITaskSettings()
+                .defaultAppStorage(preferences)
                 .preferredColorScheme(isDarkTheme ? .dark : .light)
         }
         .defaultSize(width: 480, height: 340)
@@ -104,6 +109,7 @@ struct FocusDeskApp: App {
         if let session = workspace.session {
             content()
                 .id(session.revision)
+                .defaultAppStorage(preferences)
                 .modelContainer(session.container)
                 .environment(session.activity)
                 .environment(session.tasks)

@@ -55,6 +55,7 @@ final class WorkspaceSession {
         snapshot.categories = committed.categories
         snapshot.intervals = committed.intervals
         snapshot.trackingSessions = committed.trackingSessions
+        snapshot.manualTaskTimes = committed.manualTaskTimes
         return try snapshot.validated()
     }
 }
@@ -78,9 +79,12 @@ final class WorkspaceBootstrap {
             let directory = preview
                 ? FileManager.default.temporaryDirectory.appendingPathComponent("FocusDeskPreviewBackups-\(UUID().uuidString)")
                 : BackupStore.defaultDirectory
+            #if DEBUG
+            if preview && FlowPreview.isActive { try FlowPreview.seed(container: container) }
+            #endif
             let workspace = WorkspaceSession(container: container, backupDirectory: directory)
             #if DEBUG
-            if preview { ActivityPreview.seed(container: container, store: workspace.activity) }
+            if preview && !FlowPreview.isActive { ActivityPreview.seed(container: container, store: workspace.activity) }
             #endif
             session = workspace
             errorMessage = nil

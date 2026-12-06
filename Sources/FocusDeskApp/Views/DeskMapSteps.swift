@@ -4,10 +4,7 @@ import FocusDeskCore
 import SwiftUI
 
 struct DeskMapSteps {
-    struct ID: Hashable {
-        let task: UUID
-        let index: Int
-    }
+    typealias ID = StepRow
 
     /// Checklist rows have no persistent ID. Identify their labels without copying note text into preferences.
     struct PlacementKey: Hashable, Codable {
@@ -32,29 +29,34 @@ struct DeskMapSteps {
         let id: ID
         let key: PlacementKey
         let step: NextStepChecklist.Item
+        let stepCount: Int
         var frame: CGRect
-        let junctionX: CGFloat
         let parent: CGPoint
         let palette: TaskTagPalette
         var isManuallyPlaced = false
+
+        let horizontal: Bool
+        var connector: CGPoint {
+            horizontal ? CGPoint(x: frame.minX, y: frame.midY) : CGPoint(x: frame.midX, y: frame.minY)
+        }
 
         var offsetFromParent: CGSize {
             CGSize(width: frame.midX - parent.x, height: frame.midY - parent.y)
         }
 
-        mutating func move(by delta: CGSize, in size: CGSize) {
-            frame.origin.x = min(max(0, frame.minX + delta.width), max(0, size.width - frame.width))
-            frame.origin.y = min(max(0, frame.minY + delta.height), max(0, size.height - frame.height))
+        mutating func move(by delta: CGSize) {
+            frame = frame.offsetBy(dx: delta.width, dy: delta.height)
             isManuallyPlaced = true
         }
     }
 
     private(set) var leaves: [Leaf]
     let height: CGFloat
-    static let rowHeight: CGFloat = 40
+    private static let cardHeight: CGFloat = 56
+    static let rowHeight: CGFloat = cardHeight + 14
 
     private static func columns(count: Int, width: CGFloat) -> Int {
-        count > 1 && width >= 300 ? 2 : 1
+        count > 1 && width >= 360 ? 2 : 1
     }
 
     static func reservedHeight(count: Int, width: CGFloat) -> CGFloat {
@@ -66,28 +68,25 @@ struct DeskMapSteps {
          offsets: [PlacementKey: CGSize] = [:]) {
         var leaves: [Leaf] = []
         var occupied = layout.visibleTaskIndices.map { layout.nodes[$0].chipBounds }
-        for group in layout.groups {
-            occupied.append(group.hubBounds)
-            occupied.append(CGRect(x: group.label.x - group.labelWidth / 2, y: group.label.y - 11, width: group.labelWidth, height: 22))
-        }
+        occupied.append(contentsOf: layout.groups.map(\.labelBounds))
         var height = layout.mapHeight
         for group in layout.groups {
             for i in group.visibleIndices where !items[i].steps.isEmpty {
                 let item = items[i]
                 let keys = PlacementKey.keys(task: item.id, labels: item.steps.map(\.text))
                 let parent = layout.nodes[i].center
-                let columns = Self.columns(count: item.steps.count, width: group.width)
+                let horizontal = width >= DeskTaskMapLayout.horizontalBreakpoint
+                let columns = horizontal ? 1 : Self.columns(count: item.steps.count, width: group.width)
                 let gap: CGFloat = 14
-                let cardWidth = max(1, min(206, (group.width - 20 - CGFloat(columns - 1) * gap) / CGFloat(columns)))
+                let cardWidth = max(1, min(horizontal ? min(214, width * 0.225) : 206, (group.width - 20 - CGFloat(columns - 1) * gap) / CGFloat(columns)))
                 let span = CGFloat(columns) * cardWidth + CGFloat(columns - 1) * gap
-                let left = min(max(10, parent.x - span / 2), max(0, width - 10 - span))
-                let spine = columns == 1 && item.steps.count > 1 ? max(2, left - 7) : left + span / 2
-                var y = parent.y + 24
+                let left = horizontal ? width - span - 18 : min(max(10, parent.x - span / 2), max(0, width - 10 - span))
+                var y = horizontal ? parent.y - Self.cardHeight / 2 : parent.y + 47
                 for start in stride(from: 0, to: item.steps.count, by: columns) {
                     let count = min(columns, item.steps.count - start)
                     let rowWidth = CGFloat(count) * cardWidth + CGFloat(count - 1) * gap
                     let x = left + (span - rowWidth) / 2
-                    var row = CGRect(x: x, y: y, width: rowWidth, height: 31)
+                    var row = CGRect(x: x, y: y, width: rowWidth, height: Self.cardHeight)
                     // Saved task and label positions can occupy an otherwise reserved row.
                     while let bottom = occupied.lazy.filter({ $0.insetBy(dx: -4, dy: -4).intersects(row) }).map(\.maxY).max() {
                         row.origin.y = bottom + 5
@@ -95,8 +94,9 @@ struct DeskMapSteps {
                     for column in 0..<count {
                         let step = item.steps[start + column]
                         let frame = CGRect(x: x + CGFloat(column) * (cardWidth + gap), y: row.minY, width: cardWidth, height: row.height)
-                        leaves.append(Leaf(id: ID(task: item.id, index: step.id), key: keys[start + column], step: step, frame: frame,
-                                           junctionX: spine, parent: parent, palette: item.palette))
+                        leaves.append(Leaf(id: ID(task: item.id, index: step.id), key: keys[start + column],
+                                           step: step, stepCount: item.steps.count, frame: frame,
+                                           parent: parent, palette: item.palette, horizontal: horizontal))
                     }
                     occupied.append(row)
                     height = max(height, row.maxY + 10)
@@ -104,22 +104,57 @@ struct DeskMapSteps {
                 }
             }
         }
-        let size = CGSize(width: width, height: height)
         for i in leaves.indices {
             guard let saved = offsets[leaves[i].key] else { continue }
             let current = leaves[i].offsetFromParent
-            leaves[i].move(by: CGSize(width: saved.width - current.width, height: saved.height - current.height), in: size)
+            leaves[i].move(by: CGSize(width: saved.width - current.width, height: saved.height - current.height))
         }
         self.leaves = leaves
         self.height = height
     }
 
-    func moving(_ drag: DeskMapDrag?, width: CGFloat) -> Self {
-        guard let drag, case .step(let key) = drag.target,
-              let index = leaves.firstIndex(where: { $0.key == key }) else { return self }
+    func target(at point: CGPoint) -> Leaf? {
+        leaves.last { $0.frame.contains(point) }
+    }
+
+    func keys(intersecting rect: CGRect) -> Set<PlacementKey> {
+        Set(leaves.lazy.filter { $0.frame.intersects(rect) }.map(\.key))
+    }
+
+    func moving(_ drag: DeskMapDrag?, selection: Set<PlacementKey> = []) -> Self {
+        guard let drag, case .step(let anchor) = drag.target, leaves.contains(where: { $0.key == anchor }) else { return self }
+        let keys = drag.stepKeys(in: selection)
+        let indices = leaves.indices.filter { keys.contains(leaves[$0].key) }
         var moved = self
-        moved.leaves[index].move(by: drag.translation, in: CGSize(width: width, height: height))
+        for index in indices { moved.leaves[index].move(by: drag.translation) }
         return moved
+    }
+}
+
+struct DeskMapStepLabel: View {
+    let leaf: DeskMapSteps.Leaf
+    let selected: Bool
+    var blocker: String?
+
+    var body: some View {
+        HStack(spacing: 9) {
+            DeskMapGlyph(kind: .sparkles, size: 32, completed: leaf.step.isCompleted)
+            VStack(alignment: .leading, spacing: 2) {
+                MarkdownText(leaf.step.text, font: .system(size: 11.5), lineLimit: 2)
+                    .strikethrough(leaf.step.isCompleted)
+                Text(blocker.map { "After " + $0 } ?? "Step \(leaf.id.index + 1) of \(leaf.stepCount)")
+                    .font(.system(size: 10)).foregroundStyle(DeskFlowStyle.ink.opacity(0.85))
+                    .lineLimit(1)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+        }
+        .foregroundStyle(DeskFlowStyle.ink)
+        .padding(.horizontal, 10)
+        .frame(width: leaf.frame.width, height: leaf.frame.height, alignment: .leading)
+        .background { DeskFlowStyle.surface(selected: selected) }
+        .contentShape(RoundedRectangle(cornerRadius: DeskFlowStyle.radius, style: .continuous))
     }
 }
 #endif

@@ -73,7 +73,7 @@ struct DataBackupView: View {
             }
         } message: {
             if let backup = pendingBackup {
-                Text("This backup contains \((backup.projects ?? []).count) projects, \(backup.tasks.count) tasks, \(backup.entries.count) journal entries, \(backup.intervals.count) activity intervals and \((backup.trackingSessions ?? []).count) tracking sessions. Current data will be replaced after a recovery copy is saved. Active recording will stop.")
+                Text("This backup contains \((backup.projects ?? []).count) projects, \(backup.tasks.count) tasks, \(backup.entries.count) journal entries, \(backup.intervals.count) activity intervals, \((backup.trackingSessions ?? []).count) tracking sessions and \((backup.manualTaskTimes ?? []).count) manual time entries. Current data will be replaced after a recovery copy is saved. Active recording will stop.")
             }
         }
     }

@@ -40,7 +40,7 @@ struct TaskCardView: View {
         if compactJournal {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 7) {
-                    DeskDetailHeading(title: "Journal", symbol: "book.pages")
+                    DeskDetailHeading(title: "Journal", symbol: "book.pages", tint: FocusDeskStyle.deskAccent)
                     Text(task.entries.count, format: .number)
                         .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(FocusDeskStyle.deskAccent)

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct DeskToolbar: View {
     let tasks: [FocusTask]
-    let projectNames: [String]
+    let projects: [DeskProject]
     let currentTaskID: UUID?
     @Binding var isDarkTheme: Bool
     @Binding var readNotices: Set<String>
@@ -17,9 +17,16 @@ struct DeskToolbar: View {
     private let subtitleSpacing: CGFloat = 10.5
 
     private var subtitle: String {
-        let projects = Set((projectNames + tasks.compactMap { $0.deskProjectTag?.name }).map(DeskProject.key))
+        var projectKeys = Set(tasks.compactMap(\.deskProjectKey))
+        for project in projects {
+            if project.parentDeskKey == nil {
+                projectKeys.insert(project.key)
+            } else {
+                projectKeys.remove(project.key)
+            }
+        }
         let taskCount = tasks.count == 1 ? "1 open task" : "\(tasks.count) open tasks"
-        let projectCount = projects.count == 1 ? "1 project" : "\(projects.count) projects"
+        let projectCount = projectKeys.count == 1 ? "1 project" : "\(projectKeys.count) projects"
         return "\(projectCount) · \(taskCount)"
     }
 
@@ -33,11 +40,8 @@ struct DeskToolbar: View {
                 #if !FOCUS_DESK_UPDATES || FOCUS_DESK_PERSONAL
                 Button(action: voiceNote) {
                     Image(systemName: "mic")
-                        .font(.system(size: 14))
-                        .frame(width: 34, height: 34)
-                        .background(FocusDeskStyle.groupedBackground, in: RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DeskIconButtonStyle(variant: .outline, size: 32))
                 .anchorPreference(key: VoiceButtonAnchor.self, value: .bounds) { $0 }
                 .accessibilityLabel("Voice note")
                 .help("Dictate tasks or next steps")
@@ -102,7 +106,7 @@ struct DeskToolbar: View {
         .buttonStyle(.plain)
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(.white)
-        .background(FocusDeskStyle.deskActionBlue,
+        .background(FocusDeskStyle.newTaskBlue,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .fixedSize()
     }
@@ -126,17 +130,8 @@ private struct DeskNotificationsButton: View {
             showingNotifications.toggle()
         } label: {
             Image(systemName: "bell")
-                .font(.system(size: 14, weight: .medium))
-                .overlay(alignment: .topTrailing) {
-                    if hasUnread {
-                        Circle().fill(.red).frame(width: 5, height: 5)
-                            .offset(x: 2, y: -1)
-                    }
-                }
-                .frame(width: 34, height: 34)
-                .background(FocusDeskStyle.groupedBackground, in: RoundedRectangle(cornerRadius: 8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DeskIconButtonStyle(variant: .outline, size: 32, circular: true, indicator: hasUnread))
         .accessibilityLabel("Notifications")
         .accessibilityValue(hasUnread ? "Unread notifications" : "No unread notifications")
         .help("Notifications")

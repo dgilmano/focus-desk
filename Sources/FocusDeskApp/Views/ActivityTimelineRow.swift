@@ -42,7 +42,7 @@ struct ActivityTimelineRow: View {
             .background(background, in: RoundedRectangle(cornerRadius: 5))
             .overlay {
                 RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.7) : .clear, lineWidth: 1)
+                    .strokeBorder(isSelected ? FocusDeskStyle.navigationAccent.opacity(0.7) : .clear, lineWidth: 1)
             }
         }
         .contentShape(Rectangle())
@@ -100,7 +100,7 @@ struct ActivityTimelineRow: View {
     }
 
     private var background: Color {
-        if isSelected { return Color.accentColor.opacity(0.1) }
+        if isSelected { return FocusDeskStyle.selectedBackground }
         if isActive { return accent.opacity(0.1) }
         if isHovered { return FocusDeskStyle.focusSurface }
         return .clear

@@ -7,6 +7,385 @@ import XCTest
 final class DataProtectionTests: XCTestCase {
     private enum SaveFailure: Error { case diskFull }
 
+    func testDeskTreeCreationRenameBackupDeletionAndUndo() throws {
+        let container = try PersistenceController.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let store = TaskStore(context: context)
+        let legacy = populatedTask()
+        context.insert(legacy)
+        try context.save()
+        try store.createTreeProject(named: "Nokia", in: "Work")
+        try store.createTreeProject(named: "Inbox project", in: nil)
+        try store.createTreeTask(named: "Review", project: "Nokia", in: "Work")
+        XCTAssertThrowsError(try store.createTreeProject(named: " nokia ", in: nil))
+        XCTAssertThrowsError(try store.createTreeTask(named: "Wrong Desk", project: "Nokia", in: nil))
+        let task = try XCTUnwrap(context.fetch(FetchDescriptor<FocusTask>()).first { $0.title == "Review" })
+        let child = try store.createSubtask(named: "Check dates", under: task.id)
+        XCTAssertTrue(store.setCompleted(task, true))
+        try store.renameTask(id: task.id, from: "Review", to: "Reviewed")
+        try store.renameProject(from: "Nokia", to: "Networks", parentDeskKey: "work")
+        try store.renameProject(from: "Work", to: "Office")
+        XCTAssertEqual(task.projectName, "Networks")
+        XCTAssertEqual(child.projectName, task.projectName)
+        XCTAssertNotNil(task.completedAt)
+        let expected = try WorkspaceBackup.capture(from: context)
+        XCTAssertEqual(expected.projectDesks, ["networks": "office", "inbox project": ""])
+        let restored = try PersistenceController.makeModelContainer(inMemory: true)
+        try WorkspaceBackup.decode(expected.encoded()).apply(to: restored.mainContext)
+        try restored.mainContext.save()
+        XCTAssertEqual(try WorkspaceBackup.capture(from: restored.mainContext).projectDesks, expected.projectDesks)
+        let ids: Set<UUID> = [legacy.id, task.id, child.id]
+        XCTAssertFalse(store.deleteProject(named: "Office", confirmedTaskIDs: ids)) // Stale list of children.
+        XCTAssertTrue(store.deleteProject(named: "Office", confirmedTaskIDs: ids, confirmedChildren: ["networks"]))
+        XCTAssertEqual(try WorkspaceBackup.capture(from: context).projectDesks, ["inbox project": ""])
+        XCTAssertTrue(store.undoDeletion())
+        let undone = try WorkspaceBackup.capture(from: context)
+        XCTAssertEqual(undone.projectDesks, expected.projectDesks)
+        XCTAssertEqual(undone.tasks.sorted { $0.id < $1.id }, expected.tasks.sorted { $0.id < $1.id })
+        XCTAssertEqual(undone.entries, expected.entries)
+    }
+
+    func testDeskTreeFailureDoesNotPublishPartialMembership() throws {
+        let container = try PersistenceController.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        context.insert(populatedTask())
+        try context.save()
+        var fail = true
+        let store = TaskStore(context: context, persist: { if fail { throw SaveFailure.diskFull }; try $0.save() })
+        XCTAssertThrowsError(try store.createTreeProject(named: "Networks", in: "Work"))
+        XCTAssertTrue(try context.fetch(FetchDescriptor<DeskProject>()).isEmpty)
+        fail = false
+        try store.createTreeProject(named: "Networks", in: "Work")
+        fail = true
+        XCTAssertThrowsError(try store.createTreeTask(named: "Review", project: "Networks", in: "Work"))
+        XCTAssertThrowsError(try store.renameProject(from: "Work", to: "Office"))
+        let backup = try WorkspaceBackup.capture(from: ModelContext(container))
+        XCTAssertEqual(backup.tasks.count, 1)
+        XCTAssertEqual(backup.projects, ["Networks", "Work"])
+        XCTAssertEqual(backup.projectDesks, ["networks": "work"])
+        for invalid in [["networks": "absent"], ["networks": "work", "work": "networks"]] {
+            var bad = backup
+            bad.projectDesks = invalid
+            XCTAssertThrowsError(try bad.validated())
+        }
+        var legacy = backup
+        legacy.version = 3
+        legacy.projectDesks = nil
+        try legacy.apply(to: context)
+        try context.save()
+        XCTAssertEqual(try WorkspaceBackup.capture(from: context).projectDesks, [:])
+    }
+
+    func testVersionFourStoreMigratesToDeskTreeWithoutChangingExistingRecords() throws {
+        try checkDeskStoreMigration(schema: Schema(versionedSchema: FocusDeskSchemaV4.self), nestedProjects: false)
+    }
+
+    func testVersionFiveStoreMigratesToManualTimeKeepingNestedProjectsAndActivity() throws {
+        try checkDeskStoreMigration(schema: Schema(versionedSchema: FocusDeskSchemaV5.self), nestedProjects: true)
+    }
+
+    func testVersionSixStoreMigratesKeepingChecklistsJournalsAndManualTime() throws {
+        try checkDeskStoreMigration(schema: Schema(versionedSchema: FocusDeskSchemaV6.self), nestedProjects: true, withEstimate: true)
+    }
+
+    func testVersionSevenMigrationKeepsStepLinksAndExistingHistoryWithDefaultGoal() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("fixture.store")
+        let before: WorkspaceBackup = try {
+            let schema = Schema(versionedSchema: FocusDeskSchemaV7.self)
+            let old = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)])
+            let context = old.mainContext, task = populatedTask()
+            task.projectName = "Learning"
+            let first = StepRecord()
+            task.stepRecords = [first, StepRecord(predecessor: first.id)]
+            let frozen = HistoricalStepTasks.FocusTask(id: task.id, title: task.title, details: task.details,
+                createdAt: task.createdAt, updatedAt: task.updatedAt, sortOrder: task.sortOrder,
+                completedAt: task.completedAt, motivation: task.motivation, nextStep: task.nextStep,
+                localDraft: task.localDraft, tagData: task.tagData)
+            frozen.projectName = task.projectName
+            frozen.stepRecords = task.stepRecords
+            context.insert(frozen)
+            for entry in task.entries {
+                context.insert(HistoricalStepTasks.ProgressEntry(id: entry.id, note: entry.note, timestamp: entry.timestamp, task: frozen))
+            }
+            context.insert(DeskProject(name: "Learning"))
+            let day = "2026-11-24"
+            context.insert(ManualTaskTime(taskID: task.id, day: day, minutes: 55))
+            try context.save()
+            return WorkspaceBackup(tasks: [.init(task)], entries: task.entries.map(WorkspaceBackup.JournalRecord.init),
+                                   categories: [], intervals: [], projects: ["Learning"],
+                                   manualTaskTimes: [.init(taskID: task.id, day: day, minutes: 55)])
+        }()
+        let updated = try PersistenceController.makeModelContainer(at: url)
+        let after = try WorkspaceBackup.capture(from: updated.mainContext).validated()
+        XCTAssertEqual(after.tasks, before.tasks)
+        XCTAssertEqual(after.entries, before.entries)
+        XCTAssertEqual(after.manualTaskTimes, before.manualTaskTimes)
+        XCTAssertEqual(after.projects, before.projects)
+        let task = try XCTUnwrap(updated.mainContext.fetch(FetchDescriptor<FocusTask>()).first)
+        XCTAssertEqual(TaskDailyProgress(goal: task.dailyGoalMinutes, timer: 0, manualMinutes: 55).goal, 60)
+    }
+
+    func testVersionTenMigratesWithoutAnEstimateAndEditedEstimateSurvivesRestore() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("estimate.store")
+        let example = populatedTask()
+        let parent = FocusTask(title: "Parent", sortOrder: 0)
+        parent.projectName = "Work"
+        example.projectName = parent.projectName
+        example.parentTaskID = parent.id
+        example.predecessorID = parent.id
+        example.boardLaneRaw = DeskBoardLane.inProgress.rawValue
+        example.boardOrder = 9
+        example.dailyGoalMinutes = 45
+        example.stepRecords = [StepRecord(), StepRecord()]
+        try {
+            let schema = Schema(versionedSchema: FocusDeskSchemaV10.self)
+            let old = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)])
+            old.mainContext.insert(DeskProject(name: "Work"))
+            for task in [parent, example] {
+                let frozen = HistoricalPrerequisiteTasks.FocusTask(id: task.id, title: task.title, details: task.details,
+                    createdAt: task.createdAt, updatedAt: task.updatedAt, sortOrder: task.sortOrder,
+                    completedAt: task.completedAt, motivation: task.motivation, nextStep: task.nextStep,
+                    localDraft: task.localDraft, tagData: task.tagData)
+                frozen.projectName = task.projectName
+                frozen.parentTaskID = task.parentTaskID
+                frozen.predecessorID = task.predecessorID
+                frozen.dailyGoalMinutes = task.dailyGoalMinutes
+                frozen.stepRecords = task.stepRecords
+                frozen.boardLaneRaw = task.boardLaneRaw
+                frozen.boardOrder = task.boardOrder
+                old.mainContext.insert(frozen)
+                for entry in task.entries {
+                    old.mainContext.insert(HistoricalPrerequisiteTasks.ProgressEntry(id: entry.id, note: entry.note,
+                        timestamp: entry.timestamp, task: frozen))
+                }
+            }
+            try old.mainContext.save()
+        }()
+        let upgraded = try PersistenceController.makeModelContainer(at: url)
+        let context = upgraded.mainContext
+        let snapshot = try WorkspaceBackup.capture(from: context).validated()
+        XCTAssertEqual(snapshot.tasks.sorted { $0.sortOrder < $1.sortOrder }, [parent, example].map(WorkspaceBackup.TaskRecord.init))
+        XCTAssertEqual(snapshot.entries, example.entries.map(WorkspaceBackup.JournalRecord.init))
+        let task = try XCTUnwrap(context.fetch(FetchDescriptor<FocusTask>()).first { $0.id == example.id })
+        let store = TaskStore(context: context)
+        XCTAssertTrue(store.setEstimate(1440, for: task))
+        let failing = TaskStore(context: context, persist: { _ in throw SaveFailure.diskFull })
+        XCTAssertFalse(failing.setEstimate(60, for: task))
+        XCTAssertEqual(task.estimateMinutes, 1440)
+        var exported = try WorkspaceBackup.capture(from: ModelContext(upgraded)).validated()
+        let restored = try PersistenceController.makeModelContainer(inMemory: true)
+        try WorkspaceBackup.decode(exported.encoded()).apply(to: restored.mainContext)
+        XCTAssertEqual(try restored.mainContext.fetch(FetchDescriptor<FocusTask>()).first { $0.id == task.id }?.estimateMinutes, 1440)
+        exported.version = 9
+        XCTAssertThrowsError(try exported.validated())
+        XCTAssertTrue(store.setEstimate(nil, for: task))
+        XCTAssertEqual(task.dailyGoalMinutes, 45)
+    }
+
+    func testVersionNineFlowPromotionPreservesLinksJournalAndRecordedTaskIdentityAcrossRestore() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("board.store")
+        let first = StepRecord()
+        let second = StepRecord(predecessor: first.id)
+        let parentID = UUID()
+        let journalID = UUID()
+        let archived = StepRecord(journalEntry: journalID)
+        try {
+            let schema = Schema(versionedSchema: FocusDeskSchemaV9.self)
+            let old = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)])
+            let task = HistoricalBoardTasks.FocusTask(id: parentID, title: "Deploy", sortOrder: 0,
+                    nextStep: "- [ ] Stage\r\n- [x] Checked\r\n- [ ] Verify")
+            task.stepRecords = [first, StepRecord(), second, archived]
+            task.boardLaneRaw = DeskBoardLane.inProgress.rawValue
+            task.boardOrder = 4
+            task.dailyGoalMinutes = 90
+            old.mainContext.insert(task)
+            old.mainContext.insert(HistoricalBoardTasks.ProgressEntry(id: journalID, note: "Done: Review", timestamp: Date(), task: task))
+            try old.mainContext.save()
+        }()
+        let container = try PersistenceController.makeModelContainer(at: url)
+        let context = container.mainContext
+        let parent = try XCTUnwrap(context.fetch(FetchDescriptor<FocusTask>()).first)
+        var copies = 0
+        let store = TaskStore(context: context, beforeDeletion: { copies += 1 })
+        let pending = [parent.id: try XCTUnwrap(parent.nextStep)]
+        try store.promoteFlowSteps(pending)
+        try store.promoteFlowSteps(pending)
+        XCTAssertEqual(copies, 1)
+        XCTAssertEqual(parent.nextStep, "- [x] Checked\r\n")
+        XCTAssertEqual(parent.boardOrder, 4)
+        XCTAssertEqual(parent.dailyGoalMinutes, 90)
+        XCTAssertEqual(parent.entries.map(\.id), [journalID])
+        XCTAssertTrue(parent.stepRecords?.contains(archived) == true)
+        let activity = ActivityStore(container: container, observeLifecycle: false)
+        let now = Date()
+        XCTAssertTrue(activity.startTask(second.id, title: "Verify", categoryID: try XCTUnwrap(activity.categories.first).id, at: now))
+        XCTAssertTrue(activity.stopTask(second.id, at: now.addingTimeInterval(60)))
+        let backup = try WorkspaceBackup.capture(from: ModelContext(container)).validated()
+        let fresh = try PersistenceController.makeModelContainer(inMemory: true)
+        try WorkspaceBackup.decode(backup.encoded()).apply(to: fresh.mainContext)
+        try fresh.mainContext.save()
+        let children = try fresh.mainContext.fetch(FetchDescriptor<FocusTask>()).filter { $0.parentTaskID == parentID }
+        let verify = try XCTUnwrap(children.first { $0.id == second.id })
+        let stage = try XCTUnwrap(children.first { $0.id == first.id })
+        XCTAssertEqual(verify.predecessorID, stage.id)
+        XCTAssertEqual(backup.intervals.first?.taskID, verify.id)
+        let restored = TaskStore(context: fresh.mainContext)
+        XCTAssertFalse(restored.setCompleted(verify, true))
+        XCTAssertTrue(restored.setCompleted(stage, true))
+        XCTAssertTrue(restored.setCompleted(verify, true))
+    }
+
+    func testFlowPromotionRollsBackEntireBatchIfBackupOrSaveFails() throws {
+        let container = try PersistenceController.makeModelContainer(inMemory: true)
+        let context = container.mainContext
+        let source = "- [ ] Duplicate\n- [ ] Duplicate"
+        let parent = FocusTask(title: "Parent", sortOrder: 0, nextStep: source)
+        parent.tagRecords = [.init(name: "Legacy")]
+        context.insert(parent)
+        try context.save()
+        var attempts = 0
+        var blockBackup = true
+        var blockSave = false
+        let store = TaskStore(context: context, persist: { ctx in
+            if blockSave { throw SaveFailure.diskFull }
+            try ctx.save()
+        }, beforeDeletion: {
+            attempts += 1
+            if blockBackup { throw SaveFailure.diskFull }
+        })
+        let pending = [parent.id: source]
+        for denyBackup in [true, false] {
+            blockBackup = denyBackup
+            blockSave = !denyBackup
+            XCTAssertThrowsError(try store.promoteFlowSteps(pending))
+            XCTAssertEqual(parent.nextStep, source)
+            let fresh = ModelContext(container)
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<FocusTask>()), 1)
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<DeskProject>()), 0)
+        }
+        blockSave = false
+        try store.promoteFlowSteps(pending)
+        let backup = try WorkspaceBackup.capture(from: ModelContext(container)).validated()
+        XCTAssertEqual(backup.tasks.filter { $0.parentTaskID == parent.id }.count, 2)
+        XCTAssertEqual(backup.projects, ["Legacy"])
+        XCTAssertEqual(attempts, 3)
+    }
+
+    func testVersionEightMigrationPreservesTasksHierarchyJournalGoalsAndBoardDefaults() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("fixture.store")
+        let before: WorkspaceBackup = try {
+            let schema = Schema(versionedSchema: FocusDeskSchemaV8.self)
+            let old = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)])
+            let context = old.mainContext
+            context.insert(DeskProject(name: "Work"))
+            let parent = FocusTask(title: "Parent", sortOrder: 2)
+            let task = populatedTask()
+            task.parentTaskID = parent.id
+            task.projectName = "Work"
+            task.dailyGoalMinutes = 95
+            let first = StepRecord()
+            task.stepRecords = [first, StepRecord(predecessor: first.id)]
+            for original in [parent, task] {
+                let frozen = HistoricalGoalTasks.FocusTask(id: original.id, title: original.title, details: original.details,
+                    createdAt: original.createdAt, updatedAt: original.updatedAt, sortOrder: original.sortOrder,
+                    completedAt: original.completedAt, motivation: original.motivation, nextStep: original.nextStep,
+                    localDraft: original.localDraft, tagData: original.tagData)
+                frozen.parentTaskID = original.parentTaskID
+                frozen.projectName = original.projectName
+                frozen.stepRecords = original.stepRecords
+                frozen.dailyGoalMinutes = original.dailyGoalMinutes
+                context.insert(frozen)
+                for entry in original.entries {
+                    context.insert(HistoricalGoalTasks.ProgressEntry(id: entry.id, note: entry.note, timestamp: entry.timestamp, task: frozen))
+                }
+            }
+            let day = "2026-11-24"
+            context.insert(ManualTaskTime(taskID: task.id, day: day, minutes: 80))
+            try context.save()
+            return WorkspaceBackup(tasks: [parent, task].map(WorkspaceBackup.TaskRecord.init),
+                entries: task.entries.map(WorkspaceBackup.JournalRecord.init), categories: [], intervals: [],
+                projects: ["Work"], manualTaskTimes: [.init(taskID: task.id, day: day, minutes: 80)])
+        }()
+        let updated = try PersistenceController.makeModelContainer(at: url)
+        let after = try WorkspaceBackup.capture(from: updated.mainContext).validated()
+        XCTAssertEqual(after.tasks.sorted { $0.sortOrder < $1.sortOrder }, before.tasks)
+        XCTAssertEqual(after.entries, before.entries)
+        XCTAssertEqual(after.projects, before.projects)
+        XCTAssertEqual(after.manualTaskTimes, before.manualTaskTimes)
+        let migrated = try updated.mainContext.fetch(FetchDescriptor<FocusTask>())
+        XCTAssertEqual(DeskBoardLane.todo.orderedTasks(in: migrated).map(\.title), ["Parent"])
+        XCTAssertTrue(DeskBoardLane.inProgress.orderedTasks(in: migrated).isEmpty)
+    }
+
+    private func checkDeskStoreMigration(schema: Schema, nestedProjects: Bool, withEstimate: Bool = false) throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("fixture.store")
+        let before: WorkspaceBackup = try {
+            let old = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)])
+            let context = old.mainContext
+            let parent = populatedTask()
+            let child = populatedTask()
+            child.projectName = nestedProjects ? "Engineering" : "Work"
+            child.parentTaskID = parent.id
+            for task in [parent, child] {
+                let old = HistoricalDeskTasks.FocusTask(id: task.id, title: task.title, details: task.details,
+                    createdAt: task.createdAt, updatedAt: task.updatedAt, sortOrder: task.sortOrder,
+                    completedAt: task.completedAt, motivation: task.motivation, nextStep: task.nextStep,
+                    localDraft: task.localDraft, tagData: task.tagData)
+                old.projectName = task.projectName
+                old.parentTaskID = task.parentTaskID
+                context.insert(old)
+                for entry in task.entries {
+                    context.insert(HistoricalDeskTasks.ProgressEntry(id: entry.id, note: entry.note, timestamp: entry.timestamp, task: old))
+                }
+            }
+            if withEstimate { context.insert(ManualTaskTime(taskID: child.id, day: "2026-11-24", minutes: 45)) }
+            if nestedProjects {
+                context.insert(DeskProject(name: "Work"))
+                context.insert(DeskProject(name: "Engineering", parentDeskKey: "work"))
+            } else {
+                context.insert(HistoricalModels.DeskProject(name: "Work"))
+            }
+            let category = ActivityCategory(name: "Coding", colorName: "mint", symbol: "keyboard", sortOrder: 2)
+            category.isArchived = true
+            let interval = ActivityInterval(categoryID: category.id, start: parent.createdAt, end: parent.createdAt.addingTimeInterval(60), taskID: child.id, taskTitle: child.title)
+            let session = TrackingSession(start: interval.startedAt, end: interval.endedAt)
+            context.insert(category)
+            context.insert(interval)
+            context.insert(session)
+            try context.save()
+            return WorkspaceBackup(tasks: [parent, child].map(WorkspaceBackup.TaskRecord.init),
+                entries: (parent.entries + child.entries).map(WorkspaceBackup.JournalRecord.init),
+                categories: [.init(category)], intervals: [.init(interval)], trackingSessions: [.init(session)],
+                projects: nestedProjects ? ["Engineering", "Work"] : ["Work"],
+                projectDesks: nestedProjects ? ["engineering": "work"] : [:],
+                manualTaskTimes: withEstimate ? [.init(taskID: child.id, day: "2026-11-24", minutes: 45)] : [])
+        }()
+        let migrated = try PersistenceController.makeModelContainer(at: url)
+        let after = try WorkspaceBackup.capture(from: migrated.mainContext).validated()
+        XCTAssertEqual(after.tasks.sorted { $0.id < $1.id }, before.tasks.sorted { $0.id < $1.id })
+        XCTAssertEqual(after.entries.sorted { $0.id < $1.id }, before.entries.sorted { $0.id < $1.id })
+        XCTAssertEqual(after.categories, before.categories)
+        XCTAssertEqual(after.intervals, before.intervals)
+        XCTAssertEqual(after.trackingSessions, before.trackingSessions)
+        XCTAssertEqual(after.projects, before.projects)
+        XCTAssertEqual(after.projectDesks, before.projectDesks)
+        XCTAssertEqual(after.manualTaskTimes, before.manualTaskTimes)
+        try TaskStore(context: migrated.mainContext).createTreeProject(named: "Networks", in: "Work")
+        var desks = before.projectDesks ?? [:]
+        desks["networks"] = "work"
+        XCTAssertEqual(try WorkspaceBackup.capture(from: migrated.mainContext).projectDesks, desks)
+    }
+
     func testDeleteUnassignedCloudKeepsNamedUntaggedProjectAndSupportsUndo() throws {
         let container = try PersistenceController.makeModelContainer(inMemory: true)
         let context = container.mainContext

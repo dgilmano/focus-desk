@@ -18,10 +18,16 @@ final class FocusTask: Identifiable {
     var completedAt: Date?
     var motivation: String?
     var nextStep: String?
+    var stepRecords: [StepRecord]?
+    var dailyGoalMinutes: Int?
+    var estimateMinutes: Int?
+    var boardLaneRaw: String?
+    var boardOrder: Int?
     var localDraft: String
     var tagData: String?
     var projectName: String?
     var parentTaskID: UUID?
+    var predecessorID: UUID?
 
     @Relationship(deleteRule: .cascade, inverse: \ProgressEntry.task)
     var entries: [ProgressEntry]
@@ -59,10 +65,13 @@ final class FocusTask: Identifiable {
 final class DeskProject {
     @Attribute(.unique) var key: String
     var name: String
+    /// nil for an existing top-level Desk, "" for a project inside the Untagged Desk.
+    var parentDeskKey: String?
 
-    init(name: String) {
+    init(name: String, parentDeskKey: String? = nil) {
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.key = Self.key(for: name)
+        self.parentDeskKey = parentDeskKey
     }
 
     static func key(for name: String) -> String {

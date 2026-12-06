@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ActivityAppearance {
-    static var canvas: Color { Color(nsColor: .textBackgroundColor) }
+    static var canvas: Color { FocusDeskStyle.groupedBackground }
 
     static func accent(_ colorName: String) -> Color {
         switch TaskTagPalette.palette(for: colorName) {

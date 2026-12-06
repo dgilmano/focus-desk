@@ -1,0 +1,5 @@
+interface:
+  display_name: "Grill with Docs — Focus Desk"
+  short_description: "Уточнить идею Focus Desk и записать решения"
+policy:
+  allow_implicit_invocation: false

@@ -36,15 +36,30 @@ Day tracker in Focus Desk 0.5.0, using demonstration data.
 - Balance switches between Day, Week, and Month, with category totals and recorded/untracked time for the selected calendar period. Weekly and monthly views include period navigation; current periods count only elapsed time. Week boundaries follow the system calendar, and the selected date remains shared with the daily timeline and Journal.
 - Sidebar navigation: Focus (Desk, Day tracker), Manage (New Task, Tasks, Completed, Summary), and Tags.
 
+## Desk views
+
+In Focus Desk Personal and Dev, the workspace header switches between **Flow**, **Board** and **Map**. Use the project menu to narrow the workspace. Switching views keeps the selected task, and the app remembers the last view.
+
+- **Flow** opens first in a new workspace. Use **+** on a project to add a task or create a **Section** for related tasks. On a Section, **+** adds a task directly to that Section. On a task, **+** creates a subtask. Enter the name and press Return to create it. Scroll horizontally in **All projects** or use the project menu to focus on one branch.
+  Each task card shows the first unfinished next step, today's progress and a start/pause button. Adding a subtask preserves the parent's timer, daily goal and Journal. Each interval belongs to the task whose timer you started. Use the card menu to adjust the optional daily goal, enter manual time or set a total duration estimate. **Mark done** completes the task separately from its daily goal.
+- **Board** groups open tasks into **In progress**, **Todo** and **In review**. Drag a card to change its status or its position. Add a card directly to a column. Existing tasks start in Todo. Completed tasks have their own collapsible section.
+- **Map** shows the editable hierarchy of Desks, tasks, subtasks and next steps. Right-click a task and choose **Open task details…** to work with its notes and Journal. The **New task** dropdown also opens **Add journal entry** for the current task.
+
 ## Subtasks on Desk
 
-In the personal or development app, right-click a task in **Task map** and choose **Add subtask…**. Subtasks and next steps start collapsed. Double-click a task to show its direct subtasks and individual next steps as connected nodes. Drag an expanded step to place it on the map. Its line follows it, and the map remembers its position relative to the task. Double-click the task again to collapse the branch. To rename a project, task or step in place, click its label twice with a short pause, or choose **Rename…** from its context menu. Press Return to save or Escape to cancel. **Current task** shows the project and the path to the selected task. Click a parent in that path to open it.
+The Task map opens on the current task at 100%. Scroll over the map to pan, including over a card. A two-finger scroll moves in both directions. Shift-scroll with a mouse wheel to pan horizontally. Scrolling outside the map moves the page. You can also drag the background to pan, pinch on a trackpad to zoom, or hold Command while scrolling to zoom around the pointer. Right-click empty space for **Fit map**, **Actual size**, zoom controls and the pan tool. Selecting a task or step highlights its incoming line. Branches start at the edge of their parent card. The Desk connects to its top-level tasks, and each task connects directly to its own subtasks and next steps. A running task’s line pulses while that task is selected. The lines flex as cards move. Reduce Motion keeps the selection visible with stationary lines.
+
+In the personal or development app, right-click a task in **Task map** and choose **Add subtask…**. Subtasks and next steps start collapsed. Double-click a task to show its direct subtasks and individual next steps as connected nodes. Drag an expanded step to place it on the map. To move several steps together, Command-click or Shift-click their labels, or Shift-drag a selection rectangle from an empty spot with the hand tool off. Drag any selected label to move the group. Click empty space or press Escape to clear the selection. Its line follows it, and the map remembers its position relative to the task. Double-click the task again to collapse the branch. Each cloud on the map is called a Desk. Double-click its card to fold or unfold it. Drag its icon to move the whole Desk, or drag its name to move just the card. Hover over its name and click the circled plus to create a project inside that Desk. Right-click its name, icon or background and choose **Edit** to change the name, color and icon together. Click the icon beside the name to see more choices. **Save** applies your changes and **Cancel** discards them. To rename a Desk, task or step in place, click its label twice with a short pause. Press Return to save or Escape to cancel. The task details show the project and the path to the selected task. Click a parent in that path to open it.
 
 You can also choose a parent in **New Task**, or select **Subtask** in **Voice note** before dictating. In **Update task**, the picker groups tasks by project and indents their children.
 
-Right-click a project, task or subtask and choose **Delete…**. Deleting a project removes its open and completed tasks, subtasks and journals together. Deleting a single task keeps its subtasks in the project. **Undo** restores the deletion in one action.
+Right-click a Desk and choose **Delete**, or right-click a task or subtask and choose **Delete…**. Deleting a project removes its open and completed tasks, subtasks and journals together. Deleting a single task keeps its subtasks in the project. **Undo** restores the deletion in one action.
 
 ## Activity
+
+To make one next step wait for another, expand both steps on the Task map. Drag the small circle on the step that must wait onto its prerequisite. The connector is on the left of a step in the wide layout and on top in the stacked layout. A lock in **Next step** shows which step is blocking completion. Moving the prerequisite to Journal unlocks the dependent step. Returning it to Next step restores the lock. Drag the circle again to replace the prerequisite, or right-click the dependent step and choose **Remove prerequisite**.
+
+In Task map, click the sliders icon on a task to see today's time and its daily goal. Click the goal beside **Today** to choose **1 h**, **2 h**, **3 h** or **Custom** (5 minutes to 24 hours in five-minute steps). The default is one hour; **None** disables the goal while preserving recorded and manual time. The slider sets today's total in five-minute steps and adjusts the manual estimate above recorded timer time. The green fill and **Done today** use this task’s goal. Meeting the goal keeps the task open. Each new local day starts its own total with the same goal. Click elsewhere on the map to save and close the slider.
 
 Activity records local start/end timestamps independently of tasks and journal entries. Selecting the active category again pauses its timer while leaving the working session open. Switching categories closes the previous interval and starts the next in one save. Category archival preserves historical intervals.
 
@@ -52,7 +67,7 @@ Sleep and normal application quit stop the working session and its running activ
 
 The existing tag chart remains an estimate from Journal entries; it is not combined with the measured Activity totals. Task links on activity intervals are optional and do not follow task navigation automatically.
 
-Debug builds support `swift run FocusDesk --activity-preview` for visual checks using an in-memory store, without modifying the task database. Release builds ignore this option.
+Debug builds support `swift run FocusDesk --activity-preview` for Day tracker checks and `swift run FocusDesk --flow-preview` for four projects and twenty Russian-language tasks in Flow. Add `--flow-preview-dark` for dark appearance or `--flow-preview-compact` for a 920×620 window (otherwise 1248×680). Flow preview uses an in-memory store and separate preferences; it does not modify the working database. Release builds ignore preview options.
 
 ## Build
 

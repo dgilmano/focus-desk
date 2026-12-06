@@ -1,10 +1,11 @@
+import FocusDeskCore
 import Foundation
 import SwiftData
 
 /// A portable format, independent of SwiftData's SQLite layout.
 struct WorkspaceBackup: Codable, Equatable, Sendable {
     var format = "FocusDeskBackup"
-    var version = 3
+    var version = 11
     var createdAt = Date()
     var tasks: [TaskRecord]
     var entries: [JournalRecord]
@@ -12,6 +13,15 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
     var intervals: [IntervalRecord]
     var trackingSessions: [TrackingRecord]? = []
     var projects: [String]? = []
+    var projectDesks: [String: String]? = [:]
+    var manualTaskTimes: [ManualTimeRecord]? = []
+
+    struct ManualTimeRecord: Codable, Equatable, Sendable {
+        var taskID: UUID
+        var day: String
+        var minutes: Int
+        var key: String { ManualTaskTime.key(taskID: taskID, day: day) }
+    }
 
     struct TaskRecord: Codable, Equatable, Sendable {
         var id: UUID
@@ -22,18 +32,30 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
         var sortOrder: Int
         var completedAt: Date?
         var motivation: String?
+        var stepRecords: [StepRecord]?
+        var dailyGoalMinutes: Int?
+        var estimateMinutes: Int?
+        var boardLaneRaw: String?
+        var boardOrder: Int?
         var nextStep: String?
         var localDraft: String
         var tagData: String?
         var projectName: String?
         var parentTaskID: UUID?
+        var predecessorID: UUID?
 
         @MainActor init(_ task: FocusTask) {
             id = task.id; title = task.title; details = task.details
             createdAt = task.createdAt; updatedAt = task.updatedAt; sortOrder = task.sortOrder
             completedAt = task.completedAt; motivation = task.motivation; nextStep = task.nextStep
             localDraft = task.localDraft; tagData = task.tagData
+            boardLaneRaw = task.boardLaneRaw
+            boardOrder = task.boardOrder
+            estimateMinutes = task.estimateMinutes
+            dailyGoalMinutes = task.dailyGoalMinutes
+            stepRecords = task.stepRecords
             projectName = task.projectName
+            predecessorID = task.predecessorID
             parentTaskID = task.parentTaskID
         }
 
@@ -41,7 +63,13 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
             let task = FocusTask(id: id, title: title, details: details, createdAt: createdAt,
                       updatedAt: updatedAt, sortOrder: sortOrder, completedAt: completedAt,
                       motivation: motivation, nextStep: nextStep, localDraft: localDraft, tagData: tagData)
+            task.boardLaneRaw = boardLaneRaw
+            task.boardOrder = boardOrder
+            task.estimateMinutes = estimateMinutes
+            task.dailyGoalMinutes = dailyGoalMinutes
+            task.stepRecords = stepRecords
             task.projectName = projectName
+            task.predecessorID = predecessorID
             task.parentTaskID = parentTaskID
             return task
         }
@@ -50,7 +78,13 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
             task.title = title; task.details = details; task.createdAt = createdAt; task.updatedAt = updatedAt
             task.sortOrder = sortOrder; task.completedAt = completedAt; task.motivation = motivation
             task.nextStep = nextStep; task.localDraft = localDraft; task.tagData = tagData
+            task.boardLaneRaw = boardLaneRaw
+            task.boardOrder = boardOrder
+            task.estimateMinutes = estimateMinutes
+            task.dailyGoalMinutes = dailyGoalMinutes
+            task.stepRecords = stepRecords
             task.projectName = projectName
+            task.predecessorID = predecessorID
             task.parentTaskID = parentTaskID
         }
     }
@@ -109,12 +143,17 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
     }
 
     @MainActor static func capture(from context: ModelContext) throws -> Self {
-        Self(tasks: try context.fetch(FetchDescriptor<FocusTask>()).map(TaskRecord.init),
+        let projects = try context.fetch(FetchDescriptor<DeskProject>(sortBy: [SortDescriptor(\.key)]))
+        return Self(tasks: try context.fetch(FetchDescriptor<FocusTask>()).map(TaskRecord.init),
              entries: try context.fetch(FetchDescriptor<ProgressEntry>()).map(JournalRecord.init),
              categories: try context.fetch(FetchDescriptor<ActivityCategory>()).map(CategoryRecord.init),
              intervals: try context.fetch(FetchDescriptor<ActivityInterval>()).map(IntervalRecord.init),
              trackingSessions: try context.fetch(FetchDescriptor<TrackingSession>()).map(TrackingRecord.init),
-             projects: try context.fetch(FetchDescriptor<DeskProject>(sortBy: [SortDescriptor(\.key)])).map(\.name))
+             projects: projects.map(\.name), projectDesks: Dictionary(uniqueKeysWithValues: projects.compactMap { project in
+                 project.parentDeskKey.map { (project.key, $0) }
+             }), manualTaskTimes: try context.fetch(FetchDescriptor<ManualTaskTime>(sortBy: [SortDescriptor(\.key)])).map {
+                 ManualTimeRecord(taskID: $0.taskID, day: $0.day, minutes: $0.minutes)
+             })
     }
 
     /// Capture live references as well as values: rollback alone can leave SwiftUI-held models stale.
@@ -124,9 +163,11 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
         let categories = try context.fetch(FetchDescriptor<ActivityCategory>()).map { ($0, CategoryRecord($0)) }
         let intervals = try context.fetch(FetchDescriptor<ActivityInterval>()).map { ($0, IntervalRecord($0)) }
         let sessions = try context.fetch(FetchDescriptor<TrackingSession>()).map { ($0, TrackingRecord($0)) }
-        let projects = try context.fetch(FetchDescriptor<DeskProject>()).map { ($0, $0.name) }
+        let projects = try context.fetch(FetchDescriptor<DeskProject>()).map { ($0, $0.name, $0.parentDeskKey) }
+        let estimates = try context.fetch(FetchDescriptor<ManualTaskTime>()).map { ($0, $0.minutes) }
         return {
-            for (model, name) in projects { model.name = name }
+            for (model, minutes) in estimates { model.minutes = minutes }
+            for (model, name, desk) in projects { model.name = name; model.parentDeskKey = desk }
             for (model, saved) in sessions {
                 model.startedAt = saved.startedAt; model.endedAt = saved.endedAt; model.lastObservedAt = saved.lastObservedAt
             }
@@ -147,9 +188,47 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
     }
 
     func validated() throws -> Self {
-        guard format == "FocusDeskBackup", (1...3).contains(version),
-              version < 2 || trackingSessions != nil, version < 3 || projects != nil else {
+        guard format == "FocusDeskBackup", (1...11).contains(version),
+              version < 2 || trackingSessions != nil, version < 3 || projects != nil,
+              version < 5 ? (manualTaskTimes ?? []).isEmpty : manualTaskTimes != nil,
+              version < 4 ? (projectDesks ?? [:]).isEmpty : projectDesks != nil else {
             throw BackupError.invalid("This backup format is not supported by this version of Focus Desk.")
+        }
+        var records = [StepRecord]()
+        for task in tasks {
+            if let raw = task.boardLaneRaw, version < 8 || DeskBoardLane(rawValue: raw) == nil {
+                throw BackupError.invalid("The backup contains an invalid Board column.")
+            }
+            if let position = task.boardOrder, version < 8 || position < 0 {
+                throw BackupError.invalid("The backup contains an invalid Board position.")
+            }
+            if let estimate = task.estimateMinutes, version < 10 || estimate <= 0 {
+                throw BackupError.invalid("The backup contains an invalid task estimate.")
+            }
+            if let goal = task.dailyGoalMinutes,
+               version < 7 || !TaskDailyProgress.isValidGoal(goal) || (version < 11 && goal == TaskDailyProgress.noGoal) {
+                throw BackupError.invalid("The backup contains an invalid daily task goal.")
+            }
+            if let predecessor = task.predecessorID {
+                guard version >= 9 else { throw BackupError.invalid("This backup version cannot store task prerequisites.") }
+                records.append(StepRecord(id: task.id, predecessor: predecessor))
+            }
+            guard let rows = task.stepRecords else { continue }
+            guard version >= 6, rows.filter({ $0.journalEntry == nil }).count == NextStepChecklist(task.nextStep ?? "").items.count else {
+                throw BackupError.invalid("The backup contains inconsistent next step records.")
+            }
+            records.append(contentsOf: rows)
+        }
+        guard StepDependencies.valid(records) else {
+            throw BackupError.invalid("The backup contains duplicate or circular next step links.")
+        }
+        let estimates = manualTaskTimes ?? []
+        guard Set(estimates.map(\.key)).count == estimates.count,
+              estimates.allSatisfy({ record in
+                  record.minutes > 0 && ManualTaskTime.isValid(day: record.day, minutes: record.minutes)
+                      && (version >= 7 || (record.minutes <= 60 && record.minutes.isMultiple(of: 5)))
+              }) else {
+            throw BackupError.invalid("The backup contains duplicate or invalid manual task time.")
         }
         let taskIDs = Set(tasks.map(\.id))
         let categoryIDs = Set(categories.map(\.id))
@@ -164,6 +243,12 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
         }
         let projectKeys = (projects ?? []).map(DeskProject.key)
         let knownProjects = Set(projectKeys)
+        for (project, desk) in projectDesks ?? [:] {
+            guard knownProjects.contains(project), desk.isEmpty || knownProjects.contains(desk),
+                  projectDesks?[desk] == nil else {
+                throw BackupError.invalid("The backup contains a missing or nested Desk.")
+            }
+        }
         guard !knownProjects.contains(""), knownProjects.count == projectKeys.count,
               tasks.allSatisfy({ record in
                   let key = DeskProject.key(for: record.projectName ?? "")
@@ -245,13 +330,25 @@ struct WorkspaceBackup: Codable, Equatable, Sendable {
     /// Upsert first, then remove absent records; IDs shared with the current store must not be reinserted.
     @MainActor func apply(to context: ModelContext, now: Date = Date()) throws {
         _ = try validated()
+        var previousTimes = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<ManualTaskTime>()).map { ($0.key, $0) })
+        for record in manualTaskTimes ?? [] {
+            if let existing = previousTimes.removeValue(forKey: record.key) {
+                existing.minutes = record.minutes
+            } else {
+                context.insert(ManualTaskTime(taskID: record.taskID, day: record.day, minutes: record.minutes))
+            }
+        }
+        for obsolete in previousTimes.values { context.delete(obsolete) }
         let oldTasks = try context.fetch(FetchDescriptor<FocusTask>())
         let oldProjects = try context.fetch(FetchDescriptor<DeskProject>())
         let projectModels = Dictionary(uniqueKeysWithValues: oldProjects.map { ($0.key, $0) })
         let restoredProjects = Set((projects ?? []).map(DeskProject.key))
         for name in projects ?? [] {
-            if let project = projectModels[DeskProject.key(for: name)] { project.name = name }
-            else { context.insert(DeskProject(name: name)) }
+            let key = DeskProject.key(for: name)
+            if let project = projectModels[key] {
+                project.name = name
+                project.parentDeskKey = projectDesks?[key]
+            } else { context.insert(DeskProject(name: name, parentDeskKey: projectDesks?[key])) }
         }
         for project in oldProjects where !restoredProjects.contains(project.key) { context.delete(project) }
         let oldEntries = try context.fetch(FetchDescriptor<ProgressEntry>())

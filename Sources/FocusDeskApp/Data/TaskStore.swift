@@ -21,7 +21,7 @@ final class TaskStore {
     }
 
     private struct DeletedProject {
-        let storedName: String?
+        let projects: [(name: String, parent: String?)]
         let tasks: [WorkspaceBackup.TaskRecord]
         let entries: [WorkspaceBackup.JournalRecord]
         let detachedParents: [UUID: UUID]
@@ -67,6 +67,23 @@ final class TaskStore {
         }
     }
 
+    func setEstimate(_ minutes: Int?, for task: FocusTask) -> Bool {
+        guard task.modelContext === context, !task.isDeleted, minutes.map({ $0 > 0 }) ?? true else { return false }
+        let previous = task.estimateMinutes
+        guard minutes != previous else { return true }
+        return perform(rollback: { task.estimateMinutes = previous }) { task.estimateMinutes = minutes }
+    }
+
+    func setDailyGoal(_ minutes: Int, for task: FocusTask) -> Bool {
+        guard task.modelContext === context, !task.isDeleted, TaskDailyProgress.isValidGoal(minutes) else { return false }
+        let original = task.dailyGoalMinutes
+        // Keep nil's legacy default intact. Zero is a deliberate choice to track without a target.
+        guard minutes != (original ?? TaskDailyProgress.defaultGoal) else { return true }
+        return perform(rollback: { task.dailyGoalMinutes = original }) {
+            task.dailyGoalMinutes = minutes
+        }
+    }
+
     func create(_ task: FocusTask, under parentID: UUID? = nil) -> Bool {
         let previousProject = task.projectName
         let previousParent = task.parentTaskID
@@ -91,6 +108,89 @@ final class TaskStore {
         }
     }
 
+    func createBoardTask(named input: String, project: String?, lane: DeskBoardLane) -> FocusTask? {
+        let title = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        var created: FocusTask?
+        let saved = perform {
+            var last = FetchDescriptor<FocusTask>(sortBy: [SortDescriptor(\.sortOrder, order: .reverse)])
+            last.fetchLimit = 1
+            let order = try context.fetch(last).first?.sortOrder ?? -1
+            let task = FocusTask(title: title, sortOrder: order == Int.max ? order : order + 1)
+            let name = project?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !name.isEmpty {
+                let key = DeskProject.key(for: name)
+                let matching = FetchDescriptor<DeskProject>(predicate: #Predicate { $0.key == key })
+                if let existing = try context.fetch(matching).first {
+                    task.projectName = existing.name
+                } else {
+                    // A Desk derived from a legacy tag may not have its own project record yet.
+                    context.insert(DeskProject(name: name))
+                    task.projectName = name
+                }
+            }
+            task.boardLaneRaw = lane == .todo ? nil : lane.rawValue
+            context.insert(task)
+            created = task
+        }
+        return saved ? created : nil
+    }
+
+    @discardableResult
+    func moveBoardTask(_ task: FocusTask, to lane: DeskBoardLane, before successor: FocusTask? = nil) -> Bool {
+        guard task.modelContext === context, !task.isDeleted, task.completedAt == nil else { return false }
+        if let successor {
+            guard successor.modelContext === context, !successor.isDeleted,
+                  successor.completedAt == nil, successor.boardLane == lane else { return false }
+            if successor.id == task.id { return true }
+        }
+        return updateBoardOrder(in: lane) { current in
+            var ordered = current.filter { $0.id != task.id }
+            if let successor {
+                guard let index = ordered.firstIndex(where: { $0.id == successor.id }) else {
+                    throw DeskMapError(message: "The destination card has moved.")
+                }
+                ordered.insert(task, at: index)
+            } else {
+                ordered.append(task)
+            }
+            return ordered
+        }
+    }
+
+    @discardableResult
+    func orderBoardTasks(_ ordered: [FocusTask], in lane: DeskBoardLane) -> Bool {
+        let ids = Set(ordered.map(\.id))
+        guard ids.count == ordered.count,
+              ordered.allSatisfy({ $0.modelContext === context && !$0.isDeleted && $0.completedAt == nil && $0.boardLane == lane })
+        else { return false }
+        return updateBoardOrder(in: lane) { current in
+            // Keep hidden cards in their current slots when sorting a filtered column.
+            var iterator = ordered.makeIterator()
+            return current.map { ids.contains($0.id) ? (iterator.next() ?? $0) : $0 }
+        }
+    }
+
+    private func updateBoardOrder(in lane: DeskBoardLane, reorder: ([FocusTask]) throws -> [FocusTask]) -> Bool {
+        var originals: [(task: FocusTask, lane: String?, position: Int?)] = []
+        return perform(rollback: {
+            for saved in originals {
+                saved.task.boardLaneRaw = saved.lane
+                saved.task.boardOrder = saved.position
+            }
+        }) {
+            let tasks = try context.fetch(FetchDescriptor<FocusTask>(predicate: #Predicate { $0.completedAt == nil }))
+            let current = lane.orderedTasks(in: tasks)
+            let ordered = try reorder(current)
+            guard ordered.map(\.id) != current.map(\.id) else { return }
+            for (index, task) in ordered.enumerated() where task.boardLane != lane || task.boardOrder != index {
+                originals.append((task, task.boardLaneRaw, task.boardOrder))
+                task.boardLaneRaw = lane == .todo ? nil : lane.rawValue
+                task.boardOrder = index
+            }
+        }
+    }
+
     func recordJournal(for task: FocusTask, draft: String, at timestamp: Date) -> Bool {
         let note = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty, task.modelContext != nil else { return false }
@@ -110,21 +210,123 @@ final class TaskStore {
         }
     }
 
+    /// Both endpoints include the Markdown seen at gesture start so a stale row cannot be relinked.
+    func linkStep(_ row: StepRow, from source: String, to target: StepRow?, targetSource: String? = nil) throws {
+        let tasks = try context.fetch(FetchDescriptor<FocusTask>())
+        func resolve(_ row: StepRow, source: String?) throws -> FocusTask {
+            guard let task = tasks.first(where: { $0.id == row.task }), task.completedAt == nil,
+                  let source, task.nextStep == source,
+                  NextStepChecklist(source).items.indices.contains(row.index) else {
+                throw DeskMapError(message: "The steps have changed. Try connecting them again.")
+            }
+            if let records = task.stepRecords,
+               records.filter({ $0.journalEntry == nil }).count != NextStepChecklist(source).items.count {
+                throw DeskMapError(message: "The checklist and its links are out of sync.")
+            }
+            return task
+        }
+        let task = try resolve(row, source: source)
+        let other = try target.map { try resolve($0, source: targetSource) }
+        let graph = StepDependencies(tasks)
+        if let target {
+            guard graph.canAttach(row, to: target) else {
+                throw DeskMapError(message: "These steps would depend on each other. Choose a different prerequisite.")
+            }
+            guard !NextStepChecklist(source).items[row.index].isCompleted else {
+                throw DeskMapError(message: "Reopen the completed step before adding a prerequisite.")
+            }
+        } else if !graph.hasLink(row) { return }
+
+        let original = task.stepRecords
+        let otherOriginal = other?.stepRecords
+        func activeFirst(_ task: FocusTask) -> [StepRecord] {
+            guard let records = task.stepRecords else { return NextStepChecklist(task.nextStep ?? "").items.map { _ in StepRecord() } }
+            return records.filter { $0.journalEntry == nil } + records.filter { $0.journalEntry != nil }
+        }
+        guard perform(rollback: { task.stepRecords = original; other?.stepRecords = otherOriginal }, {
+            var records = activeFirst(task)
+            var predecessor: UUID?
+            if let other, let target {
+                if other.id == task.id {
+                    predecessor = records[target.index].id
+                } else {
+                    let otherRecords = activeFirst(other)
+                    predecessor = otherRecords[target.index].id
+                    other.stepRecords = otherRecords
+                }
+            }
+            records[row.index].predecessor = predecessor
+            task.stepRecords = records
+        }) else { throw DeskMapError(message: errorMessage ?? "Could not save the step dependency.") }
+    }
+
+    /// Apply the same completion rule when the Markdown editor or Voice note supplies checked rows.
+    func editStepText(_ value: String?, in task: FocusTask) throws {
+        let source = task.nextStep
+        let original = task.stepRecords
+        guard let original else { task.nextStep = value; return }
+        let oldItems = NextStepChecklist(source ?? "").items
+        let active = original.filter { $0.journalEntry == nil }
+        guard active.count == oldItems.count else { throw DeskMapError(message: "The checklist and its links are out of sync.") }
+        let checked = Set(zip(oldItems, active).compactMap { $0.isCompleted ? $1.id : nil })
+        task.replaceStepText(value)
+        do {
+            let rows = zip(NextStepChecklist(value ?? "").items, (task.stepRecords ?? []).filter { $0.journalEntry == nil })
+            let newlyChecked = rows.filter { $0.isCompleted && $1.predecessor != nil && !checked.contains($1.id) }
+            guard !newlyChecked.isEmpty else { return }
+            let graph = StepDependencies(try context.fetch(FetchDescriptor<FocusTask>()))
+            for (item, _) in newlyChecked {
+                if let title = graph.blocker(of: StepRow(task: task.id, index: item.id)) {
+                    throw DeskMapError(message: "Complete “\(title)” first.")
+                }
+            }
+        } catch {
+            task.nextStep = source
+            task.stepRecords = original
+            throw error
+        }
+    }
+
     func completeNextStep(_ id: NextStepChecklist.Item.ID, in task: FocusTask, from source: String) -> Bool {
         guard task.modelContext === context, task.completedAt == nil, task.nextStep == source else { return false }
         let checklist = NextStepChecklist(source)
         guard checklist.items.indices.contains(id) else { return false }
+        let records = task.stepRecords
+        let activeRecords = records?.filter { $0.journalEntry == nil }
+        if let activeRecords, activeRecords.count != checklist.items.count {
+            errorMessage = "The checklist and its links are out of sync."
+            return false
+        }
+        if activeRecords?[id].predecessor != nil {
+            do {
+                let graph = StepDependencies(try context.fetch(FetchDescriptor<FocusTask>()))
+                if let title = graph.blocker(of: StepRow(task: task.id, index: id)) {
+                    errorMessage = "Complete “\(title)” first."
+                    return false
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+                return false
+            }
+        }
         let remaining = checklist.removing(id)
         let previousEntries = task.entries
         let previousUpdatedAt = task.updatedAt
         return perform(rollback: {
             task.nextStep = source
+            task.stepRecords = records
             task.entries = previousEntries
             task.updatedAt = previousUpdatedAt
         }) {
             let now = Date()
             let entry = ProgressEntry(note: "Done: " + checklist.items[id].text, timestamp: now, task: task)
             context.insert(entry)
+            if let records {
+                var active = records.filter { $0.journalEntry == nil }
+                var done = active.remove(at: id)
+                done.journalEntry = entry.id
+                task.stepRecords = active + records.filter { $0.journalEntry != nil } + [done]
+            }
             task.nextStep = remaining.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : remaining
             task.updatedAt = now
         }
@@ -138,9 +340,11 @@ final class TaskStore {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         let previous = task.nextStep
+        let records = task.stepRecords
         let updatedAt = task.updatedAt
         return perform(rollback: {
             task.nextStep = previous
+            task.stepRecords = records
             task.updatedAt = updatedAt
         }) {
             try beforeDeletion()
@@ -148,6 +352,17 @@ final class TaskStore {
             if let last = steps.last, !last.isNewline { steps.append("\n") }
             // The open marker preserves literal list/checkbox prefixes in the original step text.
             steps += "- [ ] " + text
+            if let records {
+                let active = records.filter { $0.journalEntry == nil }
+                var restored = records.first { $0.journalEntry == entryID } ?? StepRecord()
+                restored.journalEntry = nil
+                guard active.count == NextStepChecklist(previous ?? "").items.count else {
+                    throw DeskMapError(message: "The checklist and its links are out of sync.")
+                }
+                let additionalLines = NextStepChecklist(steps).items.dropFirst(active.count + 1)
+                task.stepRecords = active + [restored] + additionalLines.map { _ in StepRecord() }
+                    + records.filter { $0.journalEntry != nil && $0.journalEntry != entryID }
+            }
             task.nextStep = steps
             task.updatedAt = Date()
             context.delete(entry)
@@ -161,6 +376,12 @@ final class TaskStore {
             task.completedAt = completedAt
             task.updatedAt = updatedAt
         }) {
+            if completed, task.predecessorID != nil {
+                let graph = StepDependencies(try context.fetch(FetchDescriptor<FocusTask>()))
+                if let title = graph.blocker(for: task) {
+                    throw DeskMapError(message: "Complete “\(title)” first.")
+                }
+            }
             task.completedAt = completed ? Date() : nil
             task.updatedAt = Date()
         }
@@ -182,18 +403,19 @@ final class TaskStore {
         return true
     }
 
-    func deleteProject(named name: String?, confirmedTaskIDs: Set<UUID>) -> Bool {
+    func deleteProject(named name: String?, confirmedTaskIDs: Set<UUID>, confirmedChildren: Set<String> = []) -> Bool {
         let key = name.map(DeskProject.key)
         var detached: [(child: FocusTask, parent: UUID)] = []
         var deleted: DeletedProject?
         guard perform(rollback: { for (child, parent) in detached { child.parentTaskID = parent } }, {
-            let project = try key.flatMap { key in
-                try context.fetch(FetchDescriptor<DeskProject>(predicate: #Predicate { $0.key == key })).first
-            }
+            let projects = try context.fetch(FetchDescriptor<DeskProject>())
+            let children = projects.filter { $0.parentDeskKey == (key ?? "") }
+            let childKeys = Set(children.map(\.key))
+            let records = projects.filter { $0.key == key || childKeys.contains($0.key) }
             let all = try context.fetch(FetchDescriptor<FocusTask>())
-            let members = all.filter { $0.deskProjectKey == key }
+            let members = all.filter { $0.deskProjectKey == key || childKeys.contains($0.deskProjectKey ?? "") }
             let ids = Set(members.map(\.id))
-            guard key != "", ids == confirmedTaskIDs, project != nil || !members.isEmpty else {
+            guard key != "", ids == confirmedTaskIDs, childKeys == confirmedChildren, !records.isEmpty || !members.isEmpty else {
                 throw DeskMapError(message: "The project has changed. Open its menu again to review the deletion.")
             }
             try beforeDeletion()
@@ -202,12 +424,12 @@ final class TaskStore {
                 guard !ids.contains(task.id), let parent = task.parentTaskID, ids.contains(parent) else { return nil }
                 return (task, parent)
             }
-            deleted = DeletedProject(storedName: project?.name, tasks: members.map(WorkspaceBackup.TaskRecord.init),
+            deleted = DeletedProject(projects: records.map { ($0.name, $0.parentDeskKey) }, tasks: members.map(WorkspaceBackup.TaskRecord.init),
                                      entries: members.flatMap { $0.entries.map(WorkspaceBackup.JournalRecord.init) },
                                      detachedParents: Dictionary(uniqueKeysWithValues: detached.map { ($0.child.id, $0.parent) }))
             for (child, _) in detached { child.parentTaskID = nil }
             for task in members { context.delete(task) }
-            if let project { context.delete(project) }
+            for project in records { context.delete(project) }
         }), let deleted else { return false }
         remember(.project(deleted))
         return true
@@ -271,11 +493,11 @@ final class TaskStore {
         guard existing.allSatisfy({ !ids.contains($0.id) }) else {
             throw DeskMapError(message: "A task with the same ID already exists.")
         }
-        if let name = project.storedName {
-            let key = DeskProject.key(for: name)
-            if try context.fetchCount(FetchDescriptor<DeskProject>(predicate: #Predicate { $0.key == key })) == 0 {
-                context.insert(DeskProject(name: name))
-            }
+        let existingProjects = try context.fetch(FetchDescriptor<DeskProject>())
+        for record in project.projects {
+            if let current = existingProjects.first(where: { $0.key == DeskProject.key(for: record.name) }) {
+                guard current.parentDeskKey == record.parent else { throw DeskMapError(message: "A project with this name now belongs to another Desk.") }
+            } else { context.insert(DeskProject(name: record.name, parentDeskKey: record.parent)) }
         }
         let all = existing + restored
         let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
@@ -325,6 +547,110 @@ struct DeskMapError: LocalizedError {
 
 #if DEBUG || FOCUS_DESK_PERSONAL
 extension TaskStore {
+    func createTreeProject(named input: String, in desk: String?) throws {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = DeskProject.key(for: name)
+        let deskKey = DeskProject.key(for: desk ?? "")
+        let projects = try context.fetch(FetchDescriptor<DeskProject>())
+        let tasks = try context.fetch(FetchDescriptor<FocusTask>())
+        guard !key.isEmpty else { throw DeskMapError(message: "Enter a project name.") }
+        guard key != deskKey, !projects.contains(where: { $0.key == key }), !tasks.contains(where: { $0.deskProjectKey == key }) else {
+            throw DeskMapError(message: "A project or Desk with this name already exists.")
+        }
+        let root = projects.first { $0.key == deskKey }
+        guard desk == nil || (root != nil ? root?.parentDeskKey == nil : tasks.contains { $0.deskProjectKey == deskKey }) else {
+            throw DeskMapError(message: "This Desk has changed. Reopen its menu.")
+        }
+        guard perform({
+            if let desk, root == nil { context.insert(DeskProject(name: desk)) }
+            context.insert(DeskProject(name: name, parentDeskKey: deskKey))
+        }) else { throw DeskMapError(message: errorMessage ?? "Could not create the project.") }
+    }
+
+    @discardableResult
+    func createTreeTask(named input: String, project: String?, in desk: String?) throws -> FocusTask {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw DeskMapError(message: "Enter a task name.") }
+        let key = (project ?? desk).map(DeskProject.key)
+        let projects = try context.fetch(FetchDescriptor<DeskProject>())
+        let destination = projects.first { $0.key == key }
+        let tasks = try context.fetch(FetchDescriptor<FocusTask>())
+        if project != nil {
+            guard destination?.parentDeskKey == DeskProject.key(for: desk ?? "") else {
+                throw DeskMapError(message: "This project has changed. Reopen its menu.")
+            }
+        } else if desk != nil {
+            guard destination?.parentDeskKey == nil, destination != nil || tasks.contains(where: { $0.deskProjectKey == key }) else {
+                throw DeskMapError(message: "This Desk has changed. Reopen its menu.")
+            }
+        }
+        let task = FocusTask(title: name, sortOrder: (tasks.map(\.sortOrder).max() ?? -1) + 1)
+        task.projectName = destination?.name ?? desk ?? ""
+        guard perform({
+            if let desk, destination == nil { context.insert(DeskProject(name: desk)) }
+            context.insert(task)
+        }) else { throw DeskMapError(message: errorMessage ?? "Could not create the task.") }
+        return task
+    }
+
+    /// Transfer open checklist rows to ordinary child tasks in one recoverable transaction.
+    /// Existing link IDs become task IDs so prerequisite chains survive the transfer.
+    func promoteFlowSteps(_ sources: [UUID: String]) throws {
+        guard !sources.isEmpty else { return }
+        let tasks = try context.fetch(FetchDescriptor<FocusTask>(sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)]))
+        let parents = tasks.filter { task in
+            guard let source = sources[task.id] else { return false }
+            return task.completedAt == nil && task.nextStep == source && NextStepChecklist(source).items.contains { !$0.isCompleted }
+        }
+        guard !parents.isEmpty else { return }
+        let previous = parents.map { ($0, $0.nextStep, $0.stepRecords) }
+        var usedIDs = Set(tasks.map(\.id))
+        var order = tasks.last?.sortOrder ?? -1
+        guard perform(rollback: {
+            for (task, source, records) in previous { task.nextStep = source; task.stepRecords = records }
+        }, {
+            try beforeDeletion()
+            var knownProjects = Set(try context.fetch(FetchDescriptor<DeskProject>()).map(\.key))
+            for parent in parents {
+                let project = parent.deskProjectTag?.name ?? ""
+                let key = DeskProject.key(for: project)
+                if !key.isEmpty && knownProjects.insert(key).inserted {
+                    context.insert(DeskProject(name: project))
+                }
+                let checklist = NextStepChecklist(parent.nextStep ?? "")
+                let records = parent.stepRecords?.filter { $0.journalEntry == nil }
+                guard records == nil || records?.count == checklist.items.count else {
+                    throw DeskMapError(message: "The checklist and its links are out of sync.")
+                }
+                var retained: [StepRecord] = []
+                var moved: Set<Int> = []
+                for item in checklist.items {
+                    let record = records?[item.id]
+                    if item.isCompleted {
+                        if let record { retained.append(record) }
+                        continue
+                    }
+                    let id = record?.id ?? UUID()
+                    guard usedIDs.insert(id).inserted, order < Int.max else {
+                        throw DeskMapError(message: "Could not assign a unique task or position to this step.")
+                    }
+                    order += 1
+                    let child = FocusTask(id: id, title: item.text, sortOrder: order)
+                    child.projectName = project
+                    child.parentTaskID = parent.id
+                    child.predecessorID = record?.predecessor
+                    context.insert(child)
+                    moved.insert(item.id)
+                }
+                if let existing = parent.stepRecords {
+                    parent.stepRecords = retained + existing.filter { $0.journalEntry != nil }
+                }
+                let remaining = checklist.removing(moved)
+                parent.nextStep = remaining.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : remaining
+            }
+        }) else { throw DeskMapError(message: errorMessage ?? "Could not turn the steps into subtasks.") }
+    }
+
     func createSubtask(named input: String, under parentID: UUID) throws -> FocusTask {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw DeskMapError(message: "Enter a subtask name.") }
@@ -367,24 +693,28 @@ extension TaskStore {
         }) else { throw DeskMapError(message: errorMessage ?? "Could not rename the task.") }
     }
 
-    func renameProject(from original: String?, to input: String) throws {
+    func renameProject(from original: String?, to input: String, parentDeskKey: String? = nil) throws {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let oldKey = original.map(DeskProject.key)
         let newKey = DeskProject.key(for: name)
-        guard !newKey.isEmpty else { throw DeskMapError(message: "Enter a project name.") }
+        guard !newKey.isEmpty else { throw DeskMapError(message: "Enter a Desk name.") }
         let projects = try context.fetch(FetchDescriptor<DeskProject>())
         let project = projects.first { $0.key == oldKey }
         let tasks = try context.fetch(FetchDescriptor<FocusTask>())
         let namedTasks = tasks.map { ($0, $0.deskProjectKey) }
         let members = namedTasks.filter { $0.1 == oldKey }.map { ($0.0, $0.0.projectName) }
-        guard project != nil || !members.isEmpty else { throw DeskMapError(message: "This project has changed. Reopen it on the map.") }
+        let children = projects.filter { $0.parentDeskKey == (oldKey ?? "") }
+        guard project?.parentDeskKey == parentDeskKey, project != nil || !members.isEmpty || !children.isEmpty else {
+            throw DeskMapError(message: "This project or Desk has changed. Reopen it on the map.")
+        }
         if oldKey != newKey && (projects.contains { $0.key == newKey } || namedTasks.contains { $0.1 == newKey }) {
-            throw DeskMapError(message: "A project with this name already exists.")
+            throw DeskMapError(message: "A project or Desk with this name already exists.")
         }
         let previousName = project?.name
         guard perform(rollback: {
             if let project, let oldKey, let previousName { project.key = oldKey; project.name = previousName }
             for (task, previous) in members { task.projectName = previous }
+            for child in children { child.parentDeskKey = oldKey ?? "" }
         }, {
             if let project {
                 project.key = newKey
@@ -394,6 +724,7 @@ extension TaskStore {
             }
             // Tasks originally grouped by a tag now have an explicit project. Keep their tags and Journal intact.
             for (task, _) in members { task.projectName = name }
+            for child in children { child.parentDeskKey = newKey }
         }) else { throw DeskMapError(message: errorMessage ?? "Could not rename the project.") }
 
         // A subsequent undo of a deleted task must use the renamed project too.
@@ -483,7 +814,7 @@ extension TaskStore {
             task.title = title
             task.details = review.summary.trimmingCharacters(in: .whitespacesAndNewlines)
             let steps = review.nextStep.trimmingCharacters(in: .whitespacesAndNewlines)
-            task.nextStep = steps.isEmpty ? nil : steps
+            try editStepText(steps.isEmpty ? nil : steps, in: task)
             if moving || (existing == nil && !name.isEmpty) {
                 task.projectName = name
             }

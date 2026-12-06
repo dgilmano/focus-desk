@@ -9,6 +9,7 @@ final class ActivityStore {
     private(set) var categories: [ActivityCategory] = []
     private(set) var intervals: [ActivityInterval] = []
     private(set) var trackingSessions: [TrackingSession] = []
+    private(set) var manualMinutesByDay: [String: [UUID: Int]] = [:]
     // Resume is available for the rest of this tracking session. Time itself lives in intervals.
     private(set) var pausedTaskCategories: [UUID: UUID] = [:]
     var errorMessage: String?
@@ -38,6 +39,7 @@ final class ActivityStore {
         context.autosaveEnabled = false
         do {
             try reload()
+            try reloadManualTime()
             if categories.isEmpty {
                 let defaults = [
                     ("Work", "blue", "briefcase"), ("Study", "purple", "book"),
@@ -107,6 +109,17 @@ final class ActivityStore {
     func category(_ id: UUID?) -> ActivityCategory? { categories.first { $0.id == id } }
     func interval(_ id: UUID) -> ActivityInterval? { intervals.first { $0.id == id } }
 
+    /// Summarize the ledger once for the whole Flow. Only the live card needs a clock.
+    var recordedTimeByTask: [UUID: TaskRecordedTime] {
+        var result: [UUID: TaskRecordedTime] = [:]
+        for interval in intervals {
+            if let id = interval.taskID {
+                result[id, default: TaskRecordedTime()].include(start: interval.startedAt, end: interval.endedAt)
+            }
+        }
+        return result
+    }
+
     func taskDurationsToday(at now: Date, calendar: Calendar = .current) -> [UUID: TimeInterval] {
         let start = calendar.startOfDay(for: now)
         var durations: [UUID: TimeInterval] = [:]
@@ -118,6 +131,44 @@ final class ActivityStore {
             durations[task, default: 0] += max(0, end.timeIntervalSince(max(start, interval.startedAt)))
         }
         return durations
+    }
+
+    /// An estimate belongs to a local calendar day and has no start or end time.
+    @discardableResult
+    func setManualMinutes(_ minutes: Int, for taskID: UUID, day: String) -> Bool {
+        guard ManualTaskTime.isValid(day: day, minutes: minutes) else {
+            errorMessage = "Manual time must fall within one day and use a valid calendar date."
+            return false
+        }
+        let key = ManualTaskTime.key(taskID: taskID, day: day)
+        // Isolate the short write from timer checkpoints and keep the visible value committed on failure.
+        let write = ModelContext(container)
+        write.autosaveEnabled = false
+        do {
+            var lookup = FetchDescriptor<ManualTaskTime>(predicate: #Predicate { $0.key == key })
+            lookup.fetchLimit = 1
+            if let record = try write.fetch(lookup).first {
+                if minutes == 0 { write.delete(record) } else { record.minutes = minutes }
+            } else if minutes > 0 {
+                write.insert(ManualTaskTime(taskID: taskID, day: day, minutes: minutes))
+            }
+            if write.hasChanges { try saveChanges(write) }
+            manualMinutesByDay[day, default: [:]][taskID] = minutes == 0 ? nil : minutes
+            if manualMinutesByDay[day]?.isEmpty == true { manualMinutesByDay[day] = nil }
+            errorMessage = nil
+            didSave()
+            return true
+        } catch {
+            errorMessage = "Manual time could not be saved. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func reloadManualTime() throws {
+        let records = try context.fetch(FetchDescriptor<ManualTaskTime>())
+        var byDay: [String: [UUID: Int]] = [:]
+        for record in records { byDay[record.day, default: [:]][record.taskID] = record.minutes }
+        manualMinutesByDay = byDay
     }
 
     @discardableResult
@@ -351,6 +402,7 @@ final class ActivityStore {
         context.autosaveEnabled = false
         do {
             try reload()
+            try reloadManualTime()
             errorMessage = nil
             notice = "Backup restored. Choose an activity to resume."
         } catch {

@@ -24,12 +24,12 @@ private enum MainSection: Equatable {
 
 private enum DeskDeletion {
     case task(UUID, String)
-    case project(String?, Set<UUID>)
+    case project(String?, Set<UUID>, children: Set<String>)
 
     var title: String {
         switch self {
         case .task(_, let name): return "Delete task “\(name)”?"
-        case .project(let name, _): return name.map { "Delete project “\($0)”?" } ?? "Delete unassigned tasks?"
+        case .project(let name, _, _): return "Delete Desk “\(name ?? "Untagged")”?"
         }
     }
 
@@ -37,13 +37,16 @@ private enum DeskDeletion {
         switch self {
         case .task:
             return "This deletes the task and its journal. Its subtasks stay in the project. You can undo this deletion."
-        case .project(let name, let ids):
-            if ids.isEmpty { return "This deletes the empty project. You can undo this deletion." }
+        case .project(let name, let ids, let children):
+            if !children.isEmpty {
+                return "This deletes the Desk, \(children.count) nested project(s) and \(ids.count) task(s), including completed tasks and their journal entries. You can undo this deletion."
+            }
+            if ids.isEmpty { return "This deletes the empty Desk. You can undo this deletion." }
             let count = "\(ids.count) " + (ids.count == 1 ? "task" : "tasks")
             if name == nil {
-                return "This deletes \(count) in the Untagged cloud, including any subtasks, completed tasks and their journal entries. You can undo this deletion."
+                return "This deletes \(count) in the Untagged Desk, including any subtasks, completed tasks and their journal entries. You can undo this deletion."
             }
-            return "This deletes the project and \(count), including any subtasks, completed tasks and their journal entries. You can undo the entire deletion."
+            return "This deletes the Desk and \(count), including any subtasks, completed tasks and their journal entries. You can undo the entire deletion."
         }
     }
 }
@@ -82,6 +85,8 @@ struct MainDeskView: View {
     @State private var pendingDeletion: DeskDeletion?
     @State private var showingGoogleCloudSettings = false
     #if DEBUG || FOCUS_DESK_PERSONAL
+    @State private var inspectorTask: FocusTask?
+    @State private var openingJournal = false
     @State private var readDeskNotices = Set<String>()
     #endif
     #if (DEBUG && !FOCUS_DESK_UPDATES) || FOCUS_DESK_PERSONAL
@@ -268,6 +273,29 @@ struct MainDeskView: View {
             }
         }
         #endif
+        #if DEBUG || FOCUS_DESK_PERSONAL
+        .sheet(item: $inspectorTask, onDismiss: { openingJournal = false; noteFocused = false }) { task in
+            VStack(spacing: 0) {
+                HStack {
+                    Text(task.title).font(.headline).lineLimit(1)
+                    Spacer()
+                    Button("Close") { inspectorTask = nil }.keyboardShortcut(.cancelAction)
+                }
+                .padding(16)
+                Divider()
+                ScrollViewReader { reader in
+                    taskWorkspace(task)
+                        .task(id: task.id) {
+                            guard openingJournal else { return }
+                            await Task.yield()
+                            reader.scrollTo(task.id, anchor: .top)
+                            noteFocused = true
+                        }
+                }
+            }
+            .frame(minWidth: 500, idealWidth: 630, minHeight: 360, idealHeight: 520)
+        }
+        #endif
         .sheet(isPresented: $showingGoogleCloudSettings) {
             GoogleCloudSettingsView(
                 oauthClientID: $googleOAuthClientID,
@@ -282,8 +310,8 @@ struct MainDeskView: View {
                 switch target {
                 case .task(let id, _):
                     if let task = tasks.first(where: { $0.id == id }) { delete(task) }
-                case .project(let name, let ids):
-                    if taskStore.deleteProject(named: name, confirmedTaskIDs: ids) { refreshWidgetSnapshot() }
+                case .project(let name, let ids, let children):
+                    if taskStore.deleteProject(named: name, confirmedTaskIDs: ids, confirmedChildren: children) { refreshWidgetSnapshot() }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -322,8 +350,7 @@ struct MainDeskView: View {
                                 title: "Desk",
                                 systemImage: "circle.dashed",
                                 isSelected: selectedSection == .desk,
-                                count: activeTasks.count,
-                                iconColor: .orange
+                                count: activeTasks.count
                             ) {
                                 selectedSection = .desk
                                 ensureValidSelection()
@@ -332,8 +359,7 @@ struct MainDeskView: View {
                             FocusDeskSidebarButton(
                                 title: "Day tracker",
                                 systemImage: "rectangle.split.3x1",
-                                isSelected: selectedSection == .dayMap,
-                                iconColor: .teal
+                                isSelected: selectedSection == .dayMap
                             ) {
                                 selectedSection = .dayMap
                             }
@@ -343,8 +369,7 @@ struct MainDeskView: View {
                             FocusDeskSidebarButton(
                                 title: "New Task",
                                 systemImage: "plus.square.on.square",
-                                isSelected: selectedSection == .newTask,
-                                iconColor: .blue
+                                isSelected: selectedSection == .newTask
                             ) {
                                 selectedSection = .newTask
                             }
@@ -354,8 +379,7 @@ struct MainDeskView: View {
                                 title: "Tasks",
                                 systemImage: "tray.full",
                                 isSelected: selectedSection == .tasks,
-                                count: activeTasks.count,
-                                iconColor: .mint
+                                count: activeTasks.count
                             ) {
                                 selectedSection = .tasks
                             }
@@ -364,8 +388,7 @@ struct MainDeskView: View {
                                 title: "Completed",
                                 systemImage: "checkmark.circle",
                                 isSelected: selectedSection == .completed,
-                                count: completedTasks.count,
-                                iconColor: .green
+                                count: completedTasks.count
                             ) {
                                 selectedSection = .completed
                             }
@@ -374,8 +397,7 @@ struct MainDeskView: View {
                                 title: "Summary",
                                 systemImage: "chart.bar.xaxis",
                                 isSelected: selectedSection == .summary,
-                                count: journalEntriesTodayCount,
-                                iconColor: .purple
+                                count: journalEntriesTodayCount
                             ) {
                                 selectedSection = .summary
                             }
@@ -489,8 +511,7 @@ struct MainDeskView: View {
             collapsedSidebarIconButton(
                 title: "Desk",
                 systemImage: "circle.dashed",
-                isSelected: selectedSection == .desk,
-                iconColor: .orange
+                isSelected: selectedSection == .desk
             ) {
                 selectedSection = .desk
                 ensureValidSelection()
@@ -499,8 +520,7 @@ struct MainDeskView: View {
             collapsedSidebarIconButton(
                 title: "Day tracker",
                 systemImage: "rectangle.split.3x1",
-                isSelected: selectedSection == .dayMap,
-                iconColor: .teal
+                isSelected: selectedSection == .dayMap
             ) {
                 selectedSection = .dayMap
             }
@@ -513,8 +533,7 @@ struct MainDeskView: View {
             collapsedSidebarIconButton(
                 title: "New Task",
                 systemImage: "plus.square.on.square",
-                isSelected: selectedSection == .newTask,
-                iconColor: .blue
+                isSelected: selectedSection == .newTask
             ) {
                 selectedSection = .newTask
             }
@@ -523,8 +542,7 @@ struct MainDeskView: View {
             collapsedSidebarIconButton(
                 title: "Tasks",
                 systemImage: "tray.full",
-                isSelected: selectedSection == .tasks,
-                iconColor: .mint
+                isSelected: selectedSection == .tasks
             ) {
                 selectedSection = .tasks
             }
@@ -532,8 +550,7 @@ struct MainDeskView: View {
             collapsedSidebarIconButton(
                 title: "Completed",
                 systemImage: "checkmark.circle",
-                isSelected: selectedSection == .completed,
-                iconColor: .green
+                isSelected: selectedSection == .completed
             ) {
                 selectedSection = .completed
             }
@@ -541,8 +558,7 @@ struct MainDeskView: View {
             collapsedSidebarIconButton(
                 title: "Summary",
                 systemImage: "chart.bar.xaxis",
-                isSelected: selectedSection == .summary,
-                iconColor: .purple
+                isSelected: selectedSection == .summary
             ) {
                 selectedSection = .summary
             }
@@ -579,7 +595,7 @@ struct MainDeskView: View {
         title: String,
         systemImage: String,
         isSelected: Bool,
-        iconColor: Color,
+        iconColor: Color = FocusDeskStyle.navigationAccent,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -743,42 +759,40 @@ struct MainDeskView: View {
     }
 
     private var detail: some View {
-        ScrollViewReader { scroll in
-            VStack(spacing: 0) {
-                Group {
-                    #if DEBUG || FOCUS_DESK_PERSONAL
-                    if selectedSection == .desk {
-                        DeskToolbar(
-                            tasks: activeTasks, projectNames: projects.map(\.name), currentTaskID: currentTask?.id,
-                            isDarkTheme: $isDarkTheme, readNotices: $readDeskNotices,
-                            voiceNote: {
-                                #if !FOCUS_DESK_UPDATES || FOCUS_DESK_PERSONAL
-                                voiceSession = VoiceNoteSession(current: currentTask.map(VoiceTaskContext.init))
-                                #endif
-                            },
-                            newTask: { selectedSection = .newTask },
-                            addJournalEntry: {
-                                guard let task = currentTask else { return }
-                                scroll.scrollTo("journal-" + task.id.uuidString, anchor: .center)
-                                noteFocused = true
-                            },
-                            selectTask: select, previousTask: selectPreviousTask, nextTask: selectNextTask
-                        )
-                    } else {
-                        detailToolbar
-                    }
-                    #else
+        VStack(spacing: 0) {
+            Group {
+                #if DEBUG || FOCUS_DESK_PERSONAL
+                if selectedSection == .desk {
+                    DeskToolbar(
+                        tasks: activeTasks, projects: projects, currentTaskID: currentTask?.id,
+                        isDarkTheme: $isDarkTheme, readNotices: $readDeskNotices,
+                        voiceNote: {
+                            #if !FOCUS_DESK_UPDATES || FOCUS_DESK_PERSONAL
+                            voiceSession = VoiceNoteSession(current: currentTask.map(VoiceTaskContext.init))
+                            #endif
+                        },
+                        newTask: { selectedSection = .newTask },
+                        addJournalEntry: {
+                            guard let task = currentTask else { return }
+                            openingJournal = true
+                            inspectorTask = task
+                        },
+                        selectTask: select, previousTask: selectPreviousTask, nextTask: selectNextTask
+                    )
+                } else {
                     detailToolbar
-                    #endif
                 }
-                .padding(selectedSection == .desk ? FocusDeskStyle.deskInsets : FocusDeskStyle.workspaceInsets)
-                .padding(.top, 30)
-                .background {
-                    Color.clear.contentShape(Rectangle()).onTapGesture(count: 2, perform: toggleWindowZoom)
-                }
-
-                sectionContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+                #else
+                detailToolbar
+                #endif
             }
+            .padding(selectedSection == .desk ? FocusDeskStyle.deskInsets : FocusDeskStyle.workspaceInsets)
+            .padding(.top, 30)
+            .background {
+                Color.clear.contentShape(Rectangle()).onTapGesture(count: 2, perform: toggleWindowZoom)
+            }
+
+            sectionContent.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -790,11 +804,7 @@ struct MainDeskView: View {
                 .transition(.opacity)
         case .desk:
             #if DEBUG || FOCUS_DESK_PERSONAL
-            if currentTask != nil || !projects.isEmpty {
-                openDeskWorkspace(currentTask)
-            } else {
-                EmptyDeskView { selectedSection = .newTask }
-            }
+            openDeskWorkspace(currentTask)
             #else
             if let task = currentTask {
                 taskWorkspace(task)
@@ -966,9 +976,7 @@ struct MainDeskView: View {
                         completedTasks: completedTasks,
                         now: timeline.date,
                         selectedJournalDate: $selectedActivityDate,
-                        onOpen: { task in
-                            select(task.id)
-                        },
+                        onOpen: openTask,
                         onCreate: {
                             selectedSection = .newTask
                         }
@@ -1016,9 +1024,7 @@ struct MainDeskView: View {
                     mode: mode,
                     activeTasks: activeTasks,
                     completedTasks: completedTasks,
-                    onOpen: { task in
-                        select(task.id)
-                    },
+                    onOpen: openTask,
                     onComplete: { task in
                         complete(task)
                     },
@@ -1045,9 +1051,14 @@ struct MainDeskView: View {
         let outline = TaskOutline(tasks.map(TaskOutline.Item.init))
         let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
         return TaskFocusSummaryView(task: task, availableWidth: width, availableTags: availableTagRecords,
-                             onTaskChanged: saveContext, onComplete: { complete(task) },
+                             onTaskChanged: saveContext, onComplete: {
+                                #if DEBUG || FOCUS_DESK_PERSONAL
+                                inspectorTask = nil
+                                #endif
+                                complete(task)
+                             },
                              onCompleteNextStep: { completeStep($0, from: $1, in: task) },
-                             onReturnJournalEntry: { returnEntry($0, to: task) }, compactInspector: compact,
+                             onReturnJournalEntry: { returnEntry($0, to: task) }, dependencies: StepDependencies(tasks), compactInspector: compact,
                              ancestors: outline.ancestors(of: task.id).compactMap { byID[$0] },
                              subtasks: tasks.filter { $0.parentTaskID == task.id }, selectRelated: select)
     }
@@ -1076,35 +1087,18 @@ struct MainDeskView: View {
             let width = max(1, FocusDeskStyle.workspaceContentWidth(for: proxy.size.width, insets: FocusDeskStyle.deskInsets))
             let mapWidth = max(1, width - 2 * FocusDeskStyle.panelPadding)
             ScrollView {
-                VStack(alignment: .leading, spacing: FocusDeskStyle.deskPanelSpacing) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack(spacing: 18) {
-                            deskMetric("Open tasks", activeTasks.count)
-                            deskMetric("Completed", completedTasks.count)
-                            deskMetric("Journal entries", tasks.reduce(0) { $0 + $1.entries.count })
-                        }
-                        DeskTaskMap(tasks: activeTasks, projects: projects.map(\.name), selectedID: task?.id, width: mapWidth,
-                                    onTasksChanged: refreshWidgetSnapshot, onDeleteTask: { pendingDeletion = .task($0, $1) },
-                                    onDeleteProject: { name in
-                                        let key = name.map(DeskProject.key)
-                                        pendingDeletion = .project(name, Set(tasks.filter { $0.deskProjectKey == key }.map(\.id)))
-                                    }) { id in
-                            noteFocused = false
-                            currentTaskIDRaw = id.uuidString
-                        }
-                    }
-                    .workspacePanel()
-                    if let task {
-                        DeskDetailColumns(width: width) {
-                            taskInspector(task, width: width, compact: true)
-                                .id("inspector-" + task.id.uuidString)
-                        } journal: {
-                            taskJournal(task, width: width, compact: true)
-                                .id("journal-" + task.id.uuidString)
-                        }
-                    } else {
-                        EmptyDeskView { selectedSection = .newTask }
-                    }
+                DeskTaskMap(tasks: activeTasks, completedTasks: completedTasks, projects: projects, selectedID: task?.id, width: mapWidth,
+                            maximumCanvasHeight: max(240, proxy.size.height - 124),
+                            openDetails: openTask, onComplete: complete,
+                            onTasksChanged: refreshWidgetSnapshot, onDeleteTask: { pendingDeletion = .task($0, $1) },
+                            onDeleteProject: { name in
+                                let key = name.map(DeskProject.key)
+                                let children = Set(projects.filter { $0.parentDeskKey == (key ?? "") }.map(\.key))
+                                let members = tasks.filter { $0.deskProjectKey == key || children.contains($0.deskProjectKey ?? "") }
+                                pendingDeletion = .project(name, Set(members.map(\.id)), children: children)
+                            }) { id in
+                    noteFocused = false
+                    currentTaskIDRaw = id.uuidString
                 }
                 .frame(width: width, alignment: .topLeading)
                 .padding(FocusDeskStyle.deskInsets)
@@ -1113,13 +1107,6 @@ struct MainDeskView: View {
         }
     }
 
-    private func deskMetric(_ label: String, _ count: Int) -> some View {
-        HStack(spacing: 5) {
-            Text(label).foregroundStyle(.secondary)
-            Text(count, format: .number).fontWeight(.semibold).monospacedDigit()
-        }
-        .font(.system(size: 11)).accessibilityElement(children: .combine)
-    }
     #endif
 
     private func taskWorkspace(_ task: FocusTask) -> some View {
@@ -1256,6 +1243,7 @@ struct MainDeskView: View {
     private func complete(_ task: FocusTask) {
         let nextID = nextActiveTaskID(after: task.id, excluding: task.id)
         guard taskStore.setCompleted(task, true) else { return }
+        activityStore.stopTask(task.id)
 
         if let nextID {
             select(nextID)
@@ -1276,8 +1264,10 @@ struct MainDeskView: View {
     private func delete(_ task: FocusTask) {
         let replacementSelection = activeTasks.first { $0.id != task.id }?.id.uuidString ?? ""
 
-        let deletedID = task.id.uuidString
+        let id = task.id
+        let deletedID = id.uuidString
         guard taskStore.delete(task) else { return }
+        activityStore.stopTask(id)
 
         if currentTaskIDRaw == deletedID {
             currentTaskIDRaw = replacementSelection
@@ -1345,9 +1335,21 @@ struct MainDeskView: View {
         return router.nextTask(in: snapshots, after: taskID)?.id ?? snapshots.first?.id
     }
 
+    private func openTask(_ task: FocusTask) {
+        #if DEBUG || FOCUS_DESK_PERSONAL
+        if task.completedAt == nil { select(task.id) }
+        inspectorTask = task
+        #else
+        select(task.id)
+        #endif
+    }
+
     private func select(_ id: UUID) {
         selectedSection = .desk
         currentTaskIDRaw = id.uuidString
+        #if DEBUG || FOCUS_DESK_PERSONAL
+        if inspectorTask != nil { inspectorTask = tasks.first { $0.id == id } }
+        #endif
         noteFocused = true
     }
 

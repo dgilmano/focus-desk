@@ -10,71 +10,33 @@ enum FocusDeskStyle {
     static let workspaceSectionFont = Font.system(size: 17, weight: .semibold)
     static let workspaceBodyFont = Font.system(size: 12)
 
-    static let appBackground = adaptiveColor(
-        light: NSColor(white: 0.96, alpha: 1),
-        dark: NSColor(white: 0.105, alpha: 1)
-    )
+    static let appBackground = adaptiveColor(light: 0xEFF3F6, dark: 0x19212B)
+    static let groupedBackground = adaptiveColor(light: 0xFFFFFF, dark: 0x232E3B)
+    static let focusSurface = adaptiveColor(light: 0xF1F4F7, dark: 0x2B3745)
+    static let focusDivider = adaptiveColor(light: 0xCBD4DE, dark: 0x475668)
+    static let sectionHeadingForeground = adaptiveColor(light: 0x536478, dark: 0xACBBCC)
 
-    static let groupedBackground = adaptiveColor(
-        light: .white,
-        dark: NSColor(white: 0.17, alpha: 1)
-    )
-
-    static let deskActionBlue = Color(red: 41 / 255, green: 84 / 255, blue: 237 / 255)
-    static let deskAccent = adaptiveColor(
-        light: NSColor(srgbRed: 0.23, green: 0.29, blue: 0.68, alpha: 1),
-        dark: NSColor(srgbRed: 0.68, green: 0.73, blue: 1, alpha: 1)
-    )
+    static let deskActionBlue = adaptiveColor(light: 0x496F97, dark: 0x4D7299)
+    static let newTaskBlue = Color(red: 41 / 255, green: 84 / 255, blue: 237 / 255)
+    static let navigationAccent = adaptiveColor(light: 0x436B92, dark: 0x9FC2E4)
+    static let deskAccent = adaptiveColor(light: 0x6C5B97, dark: 0xC5B6EB)
+    static let selectedBackground = adaptiveColor(light: 0xE6EDF4, dark: 0x33465B)
+    static let selectedInk = adaptiveColor(light: 0x304153, dark: 0xD9E4EF)
 
     static func workspaceContentWidth(for width: CGFloat, insets: EdgeInsets = workspaceInsets) -> CGFloat {
         max(0, width - insets.leading - insets.trailing)
-    }
-
-    static var selectedBackground: Color {
-        Color(nsColor: .selectedContentBackgroundColor).opacity(0.12)
-    }
-
-    static var focusAccent: Color {
-        adaptiveColor(
-            light: NSColor(red: 0.38, green: 0.44, blue: 0.49, alpha: 1),
-            dark: NSColor(red: 0.62, green: 0.68, blue: 0.72, alpha: 1)
-        )
-    }
-
-    static var focusSurface: Color {
-        adaptiveColor(
-            light: NSColor(calibratedWhite: 0.956, alpha: 1),
-            dark: NSColor(white: 0.22, alpha: 1)
-        )
-    }
-
-    static var focusDivider: Color {
-        adaptiveColor(
-            light: NSColor(calibratedWhite: 0.82, alpha: 1),
-            dark: NSColor(calibratedWhite: 0.32, alpha: 1)
-        )
     }
 
     static var hairline: Color {
         Color(nsColor: .separatorColor).opacity(0.55)
     }
 
-    static var sectionHeadingForeground: Color {
+    static func adaptiveColor(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            let matchedAppearance = appearance.bestMatch(from: [.aqua, .darkAqua])
-
-            if matchedAppearance == .darkAqua {
-                return NSColor(calibratedWhite: 0.68, alpha: 1)
-            }
-
-            return NSColor(calibratedWhite: 0.42, alpha: 1)
-        })
-    }
-
-    private static func adaptiveColor(light: NSColor, dark: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let matchedAppearance = appearance.bestMatch(from: [.aqua, .darkAqua])
-            return matchedAppearance == .darkAqua ? dark : light
+            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat((rgb >> 16) & 0xff) / 255,
+                           green: CGFloat((rgb >> 8) & 0xff) / 255,
+                           blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
         })
     }
 }
@@ -100,12 +62,14 @@ struct FocusDeskIcon: View {
 
 private struct DeskDetailSymbol: View {
     let symbol: String
+    let tint: Color
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 12, weight: .medium))
             .frame(width: 23, height: 23)
-            .background(FocusDeskStyle.deskAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .foregroundStyle(tint)
+            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
             .accessibilityHidden(true)
     }
 }
@@ -113,10 +77,11 @@ private struct DeskDetailSymbol: View {
 struct DeskDetailHeading: View {
     let title: String
     let symbol: String
+    var tint = FocusDeskStyle.navigationAccent
 
     var body: some View {
         HStack(spacing: 7) {
-            DeskDetailSymbol(symbol: symbol).foregroundStyle(.primary.opacity(0.8))
+            DeskDetailSymbol(symbol: symbol, tint: tint)
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -132,7 +97,8 @@ struct DeskDetailEditButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                DeskDetailSymbol(symbol: isEditing ? "checkmark" : "square.and.pencil")
+                DeskDetailSymbol(symbol: isEditing ? "checkmark" : "square.and.pencil",
+                                 tint: isEditing ? FocusDeskStyle.deskAccent : FocusDeskStyle.navigationAccent)
                 Text(isEditing ? "Done" : "Edit")
                     .font(.system(size: 12, weight: .medium))
             }
@@ -229,7 +195,7 @@ struct FocusDeskSidebarButton: View {
     var systemImage: String
     var isSelected: Bool = false
     var count: Int?
-    var iconColor: Color = .secondary
+    var iconColor = FocusDeskStyle.navigationAccent
     var swatchColor: Color?
     var swatchBorderColor: Color?
     var action: () -> Void

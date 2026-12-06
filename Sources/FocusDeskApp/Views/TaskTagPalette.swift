@@ -144,10 +144,12 @@ enum TaskTagPalette: String, CaseIterable, Identifiable {
 
 struct TaskTagColorSwatches: View {
     var selected: String?
+    var diameter: CGFloat = 26
+    var spacing: CGFloat = 8
     var select: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: spacing) {
             ForEach(TaskTagPalette.allCases) { palette in
                 Button { select(palette.rawValue) } label: {
                     Circle().fill(palette.background)
@@ -155,7 +157,7 @@ struct TaskTagColorSwatches: View {
                             Circle().strokeBorder(selected == palette.rawValue ? palette.foreground : palette.foreground.opacity(0.2),
                                                   lineWidth: selected == palette.rawValue ? 2 : 0.7)
                         }
-                        .frame(width: 26, height: 26)
+                        .frame(width: diameter, height: diameter)
                 }
                 .buttonStyle(.plain).help(palette.displayName).accessibilityLabel(palette.displayName)
                 .accessibilityValue(selected == palette.rawValue ? "Selected" : "")

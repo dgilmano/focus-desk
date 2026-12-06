@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 
 struct WindowChromeConfigurator: NSViewRepresentable {
+    #if DEBUG
+    @MainActor private static let sizedPreviewWindows = NSHashTable<NSWindow>.weakObjects()
+    #endif
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         configureSoon(from: view)
@@ -28,6 +32,18 @@ struct WindowChromeConfigurator: NSViewRepresentable {
             window.backgroundColor = .clear
             window.contentView?.wantsLayer = true
             window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+            #if DEBUG
+            if FlowPreview.isActive, !Self.sizedPreviewWindows.contains(window) {
+                Self.sizedPreviewWindows.add(window)
+                let compact = ProcessInfo.processInfo.arguments.contains("--flow-preview-compact")
+                let desired = NSSize(width: compact ? 920 : 1248, height: compact ? 620 : 680)
+                let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+                let size = NSSize(width: min(desired.width, visible?.width ?? desired.width),
+                                  height: min(desired.height, visible?.height ?? desired.height))
+                window.setFrame(NSRect(origin: window.frame.origin, size: size), display: true)
+                window.center()
+            }
+            #endif
         }
     }
 }

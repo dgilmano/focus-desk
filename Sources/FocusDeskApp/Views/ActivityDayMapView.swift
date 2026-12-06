@@ -118,7 +118,7 @@ struct ActivityDayMapView: View {
                         Button { _ = store.startTracking() } label: {
                             Label("Start tracking", systemImage: "play.fill")
                         }
-                        .buttonStyle(ActivityTrackingButtonStyle(tint: .blue, width: trackingButtonWidth))
+                        .buttonStyle(ActivityTrackingButtonStyle(tint: FocusDeskStyle.deskActionBlue, width: trackingButtonWidth))
                         .help("Start your day, then choose an activity")
                     }
                     ActivityTrackingStatus()

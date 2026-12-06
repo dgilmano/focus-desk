@@ -45,6 +45,19 @@ public struct NextStepChecklist {
         return source.replacingCharacters(in: item.textRange, with: label)
     }
 
+    /// Remove selected rows in one pass, keeping the original Markdown on all other lines.
+    public func removing(_ ids: Set<Item.ID>) -> String {
+        var remaining = ""
+        var cursor = source.startIndex
+        for item in items where ids.contains(item.id) {
+            remaining += source[cursor..<item.lineRange.lowerBound]
+            let end = item.lineRange.upperBound
+            cursor = end == source.endIndex ? end : source.index(after: end)
+        }
+        remaining += source[cursor...]
+        return remaining
+    }
+
     public func removing(_ id: Item.ID) -> String {
         guard items.indices.contains(id) else { return source }
         var range = items[id].lineRange

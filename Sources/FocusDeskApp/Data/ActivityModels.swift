@@ -3,6 +3,34 @@ import SwiftData
 import FocusDeskCore
 
 @Model
+final class ManualTaskTime {
+    @Attribute(.unique) var key: String
+    var taskID: UUID
+    var day: String
+    var minutes: Int
+
+    init(taskID: UUID, day: String, minutes: Int) {
+        self.key = Self.key(taskID: taskID, day: day)
+        self.taskID = taskID
+        self.day = day
+        self.minutes = minutes
+    }
+
+    static func key(taskID: UUID, day: String) -> String { "\(day)/\(taskID.uuidString)" }
+
+    static func dayKey(for date: Date, timeZone: TimeZone = .current) -> String {
+        Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day().format(date)
+    }
+
+    static func isValid(day: String, minutes: Int) -> Bool {
+        let format = Date.ISO8601FormatStyle().year().month().day()
+        guard (0...TaskDailyProgress.maximumMinutes).contains(minutes),
+              day.utf8.count == 10, let date = try? format.parse(day) else { return false }
+        return format.format(date) == day
+    }
+}
+
+@Model
 final class ActivityCategory {
     @Attribute(.unique) var id: UUID
     var name: String

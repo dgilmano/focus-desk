@@ -17,6 +17,9 @@ struct TaskFocusSummaryView: View {
     var onComplete: () -> Void
     var onCompleteNextStep: (NextStepChecklist.Item.ID, String) -> Bool
     var onReturnJournalEntry: (UUID) -> Bool
+    @Environment(TaskStore.self) private var taskStore
+    var dependencies = StepDependencies()
+    @State private var stepEditError: String?
     var compactInspector = false
     var ancestors: [FocusTask] = []
     var subtasks: [FocusTask] = []
@@ -340,7 +343,7 @@ struct TaskFocusSummaryView: View {
     private var nextStepContent: some View {
         let source = currentNextStep
         let checklist = NextStepChecklist(source)
-        let nextID = checklist.items.first { !$0.isCompleted }?.id
+        let nextID = checklist.items.first { !$0.isCompleted && dependencies.blocker(of: StepRow(task: task.id, index: $0.id)) == nil }?.id
         return VStack(alignment: .leading, spacing: 0) {
             if checklist.items.isEmpty {
                 Text("Add a next step.")
@@ -349,7 +352,8 @@ struct TaskFocusSummaryView: View {
             }
             ForEach(checklist.items) { item in
                 let isNext = item.id == nextID
-                let status = item.isCompleted ? "Completed" : (isNext ? "Next" : "Upcoming")
+                let blocker = dependencies.blocker(of: StepRow(task: task.id, index: item.id))
+                let status = blocker.map { "Waiting for “\($0)”" } ?? (item.isCompleted ? "Completed" : (isNext ? "Next" : "Upcoming"))
                 if item.id != checklist.items.first?.id {
                     Divider().accessibilityHidden(true)
                 }
@@ -357,7 +361,7 @@ struct TaskFocusSummaryView: View {
                     Button {
                         _ = onCompleteNextStep(item.id, source)
                     } label: {
-                        Image(systemName: item.isCompleted ? "checkmark.circle.fill" : (isNext ? "smallcircle.filled.circle" : "circle"))
+                        Image(systemName: blocker != nil ? "lock" : item.isCompleted ? "checkmark.circle.fill" : (isNext ? "smallcircle.filled.circle" : "circle"))
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(isNext ? Color.primary : Color.secondary)
                             .frame(width: 24, height: 24)
@@ -366,7 +370,8 @@ struct TaskFocusSummaryView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Step " + String(item.id + 1) + ", " + item.text)
                     .accessibilityValue(status)
-                    .help(item.isCompleted ? "Move completed step to Journal" : "Complete step and move to Journal")
+                    .disabled(blocker != nil)
+                    .help(blocker.map { "Complete “\($0)” first." } ?? (item.isCompleted ? "Move completed step to Journal" : "Complete step and move to Journal"))
                     MarkdownText(item.text, font: FocusDeskStyle.workspaceBodyFont.weight(isNext ? .semibold : .regular))
                         .foregroundStyle(item.isCompleted ? .secondary : .primary)
                         .strikethrough(item.isCompleted)
@@ -386,30 +391,34 @@ struct TaskFocusSummaryView: View {
                     Text(item.text).lineLimit(2).padding(6)
                 }
                 .contextMenu { DeskCopyTextButton(text: item.text) }
+                .help(blocker.map { "Waiting for “\($0)”" } ?? item.text)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var nextStepEditor: some View {
-        ZStack(alignment: .topLeading) {
-            TextEditor(text: nextStepBinding)
-                .font(FocusDeskStyle.workspaceBodyFont)
-                .foregroundStyle(.primary)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .frame(height: compactInspector ? 58 : 180)
-                .focused($nextStepEditorFocused)
-                .accessibilityLabel("Edit next step")
-
-            if currentNextStep.isEmpty {
-                Text("Next step")
+        VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: nextStepBinding)
                     .font(FocusDeskStyle.workspaceBodyFont)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 16)
-                    .allowsHitTesting(false)
+                    .foregroundStyle(.primary)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(height: compactInspector ? 58 : 180)
+                    .focused($nextStepEditorFocused)
+                    .accessibilityLabel("Edit next step")
+
+                if currentNextStep.isEmpty {
+                    Text("Next step")
+                        .font(FocusDeskStyle.workspaceBodyFont)
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 16)
+                        .allowsHitTesting(false)
+                }
             }
+            if let stepEditError { Text(stepEditError).font(.caption).foregroundStyle(.red) }
         }
         .background(editorBackground)
     }
@@ -617,7 +626,13 @@ struct TaskFocusSummaryView: View {
                 task.nextStep ?? ""
             },
             set: { newValue in
-                task.nextStep = newValue
+                do {
+                    try taskStore.editStepText(newValue, in: task)
+                    stepEditError = nil
+                } catch {
+                    stepEditError = error.localizedDescription
+                    return
+                }
                 task.updatedAt = Date()
                 onTaskChanged()
             }

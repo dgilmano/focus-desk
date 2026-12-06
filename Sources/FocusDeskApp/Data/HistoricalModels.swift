@@ -3,6 +3,18 @@ import SwiftData
 
 // Frozen model definitions for schemas 1 and 2. Never edit these persisted fields.
 enum HistoricalModels {
+// Schema 4 project record, before Desks could contain projects.
+@Model
+final class DeskProject {
+    @Attribute(.unique) var key: String
+    var name: String
+
+    init(name: String) {
+        self.name = name
+        self.key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
 @Model
 final class FocusTask: Identifiable {
     @Attribute(.unique) var id: UUID
@@ -122,4 +134,356 @@ extension HistoricalModels {
             self.lastObservedAt = lastObservedAt
         }
     }
+}
+
+// Frozen task and Journal models used by schemas 4 through 6.
+enum HistoricalDeskTasks {
+@Model
+final class FocusTask: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var title: String
+    var details: String
+    var createdAt: Date
+    var updatedAt: Date
+    @Attribute(originalName: "carouselOrder")
+    var sortOrder: Int
+    var completedAt: Date?
+    var motivation: String?
+    var nextStep: String?
+    var localDraft: String
+    var tagData: String?
+    var projectName: String?
+    var parentTaskID: UUID?
+
+    @Relationship(deleteRule: .cascade, inverse: \ProgressEntry.task)
+    var entries: [ProgressEntry]
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        details: String = "",
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        sortOrder: Int,
+        completedAt: Date? = nil,
+        motivation: String? = nil,
+        nextStep: String? = nil,
+        localDraft: String = "",
+        tagData: String? = nil,
+        entries: [ProgressEntry] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.details = details
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.sortOrder = sortOrder
+        self.completedAt = completedAt
+        self.motivation = motivation
+        self.nextStep = nextStep
+        self.localDraft = localDraft
+        self.tagData = tagData
+        self.entries = entries
+    }
+}
+
+@Model
+final class ProgressEntry: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var note: String
+    var timestamp: Date
+    var task: FocusTask?
+
+    init(id: UUID = UUID(), note: String, timestamp: Date, task: FocusTask? = nil) {
+        self.id = id
+        self.note = note
+        self.timestamp = timestamp
+        self.task = task
+    }
+}
+
+}
+
+// Frozen task and Journal models used by schema 7.
+enum HistoricalStepTasks {
+@Model
+final class FocusTask: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var title: String
+    var details: String
+    var createdAt: Date
+    var updatedAt: Date
+    @Attribute(originalName: "carouselOrder")
+    var sortOrder: Int
+    var completedAt: Date?
+    var motivation: String?
+    var nextStep: String?
+    var stepRecords: [StepRecord]?
+    var localDraft: String
+    var tagData: String?
+    var projectName: String?
+    var parentTaskID: UUID?
+
+    @Relationship(deleteRule: .cascade, inverse: \ProgressEntry.task)
+    var entries: [ProgressEntry]
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        details: String = "",
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        sortOrder: Int,
+        completedAt: Date? = nil,
+        motivation: String? = nil,
+        nextStep: String? = nil,
+        localDraft: String = "",
+        tagData: String? = nil,
+        entries: [ProgressEntry] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.details = details
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.sortOrder = sortOrder
+        self.completedAt = completedAt
+        self.motivation = motivation
+        self.nextStep = nextStep
+        self.localDraft = localDraft
+        self.tagData = tagData
+        self.entries = entries
+    }
+}
+
+@Model
+final class ProgressEntry: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var note: String
+    var timestamp: Date
+    var task: FocusTask?
+
+    init(id: UUID = UUID(), note: String, timestamp: Date, task: FocusTask? = nil) {
+        self.id = id
+        self.note = note
+        self.timestamp = timestamp
+        self.task = task
+    }
+}
+
+}
+
+// Frozen task and Journal models used by schema 8.
+enum HistoricalGoalTasks {
+@Model
+final class FocusTask: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var title: String
+    var details: String
+    var createdAt: Date
+    var updatedAt: Date
+    @Attribute(originalName: "carouselOrder")
+    var sortOrder: Int
+    var completedAt: Date?
+    var motivation: String?
+    var nextStep: String?
+    var stepRecords: [StepRecord]?
+    var dailyGoalMinutes: Int?
+    var localDraft: String
+    var tagData: String?
+    var projectName: String?
+    var parentTaskID: UUID?
+
+    @Relationship(deleteRule: .cascade, inverse: \ProgressEntry.task)
+    var entries: [ProgressEntry]
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        details: String = "",
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        sortOrder: Int,
+        completedAt: Date? = nil,
+        motivation: String? = nil,
+        nextStep: String? = nil,
+        localDraft: String = "",
+        tagData: String? = nil,
+        entries: [ProgressEntry] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.details = details
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.sortOrder = sortOrder
+        self.completedAt = completedAt
+        self.motivation = motivation
+        self.nextStep = nextStep
+        self.localDraft = localDraft
+        self.tagData = tagData
+        self.entries = entries
+    }
+}
+
+@Model
+final class ProgressEntry: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var note: String
+    var timestamp: Date
+    var task: FocusTask?
+
+    init(id: UUID = UUID(), note: String, timestamp: Date, task: FocusTask? = nil) {
+        self.id = id
+        self.note = note
+        self.timestamp = timestamp
+        self.task = task
+    }
+}
+
+}
+
+// Frozen task and Journal models used by schema 9.
+enum HistoricalBoardTasks {
+@Model
+final class FocusTask: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var title: String
+    var details: String
+    var createdAt: Date
+    var updatedAt: Date
+    @Attribute(originalName: "carouselOrder")
+    var sortOrder: Int
+    var completedAt: Date?
+    var motivation: String?
+    var nextStep: String?
+    var stepRecords: [StepRecord]?
+    var dailyGoalMinutes: Int?
+    var boardLaneRaw: String?
+    var boardOrder: Int?
+    var localDraft: String
+    var tagData: String?
+    var projectName: String?
+    var parentTaskID: UUID?
+
+    @Relationship(deleteRule: .cascade, inverse: \ProgressEntry.task)
+    var entries: [ProgressEntry]
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        details: String = "",
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        sortOrder: Int,
+        completedAt: Date? = nil,
+        motivation: String? = nil,
+        nextStep: String? = nil,
+        localDraft: String = "",
+        tagData: String? = nil,
+        entries: [ProgressEntry] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.details = details
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.sortOrder = sortOrder
+        self.completedAt = completedAt
+        self.motivation = motivation
+        self.nextStep = nextStep
+        self.localDraft = localDraft
+        self.tagData = tagData
+        self.entries = entries
+    }
+}
+
+@Model
+final class ProgressEntry: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var note: String
+    var timestamp: Date
+    var task: FocusTask?
+
+    init(id: UUID = UUID(), note: String, timestamp: Date, task: FocusTask? = nil) {
+        self.id = id
+        self.note = note
+        self.timestamp = timestamp
+        self.task = task
+    }
+}
+
+}
+
+// Frozen task and Journal models used by schema 10.
+enum HistoricalPrerequisiteTasks {
+@Model
+final class FocusTask: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var title: String
+    var details: String
+    var createdAt: Date
+    var updatedAt: Date
+    @Attribute(originalName: "carouselOrder")
+    var sortOrder: Int
+    var completedAt: Date?
+    var motivation: String?
+    var nextStep: String?
+    var stepRecords: [StepRecord]?
+    var dailyGoalMinutes: Int?
+    var boardLaneRaw: String?
+    var boardOrder: Int?
+    var localDraft: String
+    var tagData: String?
+    var projectName: String?
+    var parentTaskID: UUID?
+    var predecessorID: UUID?
+
+    @Relationship(deleteRule: .cascade, inverse: \ProgressEntry.task)
+    var entries: [ProgressEntry]
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        details: String = "",
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        sortOrder: Int,
+        completedAt: Date? = nil,
+        motivation: String? = nil,
+        nextStep: String? = nil,
+        localDraft: String = "",
+        tagData: String? = nil,
+        entries: [ProgressEntry] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.details = details
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.sortOrder = sortOrder
+        self.completedAt = completedAt
+        self.motivation = motivation
+        self.nextStep = nextStep
+        self.localDraft = localDraft
+        self.tagData = tagData
+        self.entries = entries
+    }
+}
+
+@Model
+final class ProgressEntry: Identifiable {
+    @Attribute(.unique) var id: UUID
+    var note: String
+    var timestamp: Date
+    var task: FocusTask?
+
+    init(id: UUID = UUID(), note: String, timestamp: Date, task: FocusTask? = nil) {
+        self.id = id
+        self.note = note
+        self.timestamp = timestamp
+        self.task = task
+    }
+}
+
 }

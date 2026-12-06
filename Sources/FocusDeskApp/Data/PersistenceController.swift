@@ -24,16 +24,75 @@ enum FocusDeskSchemaV3: VersionedSchema {
 enum FocusDeskSchemaV4: VersionedSchema {
     static var versionIdentifier: Schema.Version { .init(4, 0, 0) }
     static var models: [any PersistentModel.Type] {
-        [FocusTask.self, ProgressEntry.self, ActivityCategory.self, ActivityInterval.self, TrackingSession.self, DeskProject.self]
+        [HistoricalDeskTasks.FocusTask.self, HistoricalDeskTasks.ProgressEntry.self, ActivityCategory.self, ActivityInterval.self, TrackingSession.self, HistoricalModels.DeskProject.self]
+    }
+}
+
+enum FocusDeskSchemaV5: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(5, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [HistoricalDeskTasks.FocusTask.self, HistoricalDeskTasks.ProgressEntry.self, ActivityCategory.self, ActivityInterval.self, TrackingSession.self, DeskProject.self]
+    }
+}
+
+enum FocusDeskSchemaV6: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(6, 0, 0) }
+    static var models: [any PersistentModel.Type] { FocusDeskSchemaV5.models + [ManualTaskTime.self] }
+}
+
+enum FocusDeskSchemaV7: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(7, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [HistoricalStepTasks.FocusTask.self, HistoricalStepTasks.ProgressEntry.self, ActivityCategory.self, ActivityInterval.self,
+         TrackingSession.self, DeskProject.self, ManualTaskTime.self]
+    }
+}
+
+enum FocusDeskSchemaV8: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(8, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [HistoricalGoalTasks.FocusTask.self, HistoricalGoalTasks.ProgressEntry.self, ActivityCategory.self, ActivityInterval.self,
+         TrackingSession.self, DeskProject.self, ManualTaskTime.self]
+    }
+}
+
+enum FocusDeskSchemaV9: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(9, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [HistoricalBoardTasks.FocusTask.self, HistoricalBoardTasks.ProgressEntry.self, ActivityCategory.self, ActivityInterval.self,
+         TrackingSession.self, DeskProject.self, ManualTaskTime.self]
+    }
+}
+
+enum FocusDeskSchemaV10: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(10, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [HistoricalPrerequisiteTasks.FocusTask.self, HistoricalPrerequisiteTasks.ProgressEntry.self, ActivityCategory.self, ActivityInterval.self,
+         TrackingSession.self, DeskProject.self, ManualTaskTime.self]
+    }
+}
+
+enum FocusDeskSchemaV11: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(11, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [FocusTask.self, ProgressEntry.self, ActivityCategory.self, ActivityInterval.self,
+         TrackingSession.self, DeskProject.self, ManualTaskTime.self]
     }
 }
 
 enum FocusDeskMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [FocusDeskSchemaV1.self, FocusDeskSchemaV2.self, FocusDeskSchemaV3.self, FocusDeskSchemaV4.self] }
+    static var schemas: [any VersionedSchema.Type] { [FocusDeskSchemaV1.self, FocusDeskSchemaV2.self, FocusDeskSchemaV3.self, FocusDeskSchemaV4.self, FocusDeskSchemaV5.self, FocusDeskSchemaV6.self, FocusDeskSchemaV7.self, FocusDeskSchemaV8.self, FocusDeskSchemaV9.self, FocusDeskSchemaV10.self, FocusDeskSchemaV11.self] }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: FocusDeskSchemaV1.self, toVersion: FocusDeskSchemaV2.self),
          .lightweight(fromVersion: FocusDeskSchemaV2.self, toVersion: FocusDeskSchemaV3.self),
-         .lightweight(fromVersion: FocusDeskSchemaV3.self, toVersion: FocusDeskSchemaV4.self)]
+         .lightweight(fromVersion: FocusDeskSchemaV3.self, toVersion: FocusDeskSchemaV4.self),
+         .lightweight(fromVersion: FocusDeskSchemaV4.self, toVersion: FocusDeskSchemaV5.self),
+         .lightweight(fromVersion: FocusDeskSchemaV5.self, toVersion: FocusDeskSchemaV6.self),
+         .lightweight(fromVersion: FocusDeskSchemaV6.self, toVersion: FocusDeskSchemaV7.self),
+         .lightweight(fromVersion: FocusDeskSchemaV7.self, toVersion: FocusDeskSchemaV8.self),
+         .lightweight(fromVersion: FocusDeskSchemaV8.self, toVersion: FocusDeskSchemaV9.self),
+         .lightweight(fromVersion: FocusDeskSchemaV9.self, toVersion: FocusDeskSchemaV10.self),
+         .lightweight(fromVersion: FocusDeskSchemaV10.self, toVersion: FocusDeskSchemaV11.self)]
     }
 }
 
@@ -43,7 +102,7 @@ enum PersistenceController {
 
     @MainActor
     static func makeModelContainer(inMemory: Bool = false, at storeURL: URL? = nil) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: FocusDeskSchemaV4.self)
+        let schema = Schema(versionedSchema: FocusDeskSchemaV11.self)
         let configuration: ModelConfiguration
         if let storeURL {
             configuration = ModelConfiguration(storeName, schema: schema, url: storeURL)

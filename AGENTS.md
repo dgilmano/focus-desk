@@ -12,6 +12,12 @@
 - Preserve the established Desk/Day map visual language. Reuse shared styles; check resizing, light/dark appearance and interaction states for UI changes.
 - Keep this file short and stable. Put feature details in focused docs, linked only where needed.
 
+## Дизайн Focus Desk
+- Перед изменением экрана сформулируй, что пользователь хочет сделать. На Desk он должен быстро найти задачу, прочитать её название и увидеть следующий шаг.
+- Открывай Task Map на выбранной задаче при 100%. Показывай всю карту по команде **Fit map**. Оставляй место для названия задачи. Ползунок времени показывай на карточке под указателем или при переходе к нему с клавиатуры. Проект, задача и следующий шаг должны различаться и в чёрно-белом виде.
+- При работе с референсом определи, что помогает пользователю в его композиции, типографике, плотности, цвете или движении. Проверь решение на четырёх проектах и двадцати задачах с длинными русскими названиями и раскрытыми шагами.
+- Перед заметной переработкой покажи в чате один скриншот всего предлагаемого экрана в обычном размере окна. По нему должно быть легко найти задачу и прочитать её следующий шаг. Переноси дизайн в основную Focus Desk после согласования.
+
 ## Data Safety
 - Never use the owner's working database for tests, reset unreadable stores, or silently move data between development and production workspaces.
 - Preserve tasks, Journal, Markdown, tags, drafts and activity history. Persistence/migration changes must retain backup/recovery safeguards and test failure paths.
