@@ -5,24 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Focus Desk</title>
         <item>
             <title>0.7.4</title>
-            <pubDate>Wed, 23 Dec 2026 21:51:01 +0300</pubDate>
-            <sparkle:version>30</sparkle:version>
+            <pubDate>Wed, 23 Dec 2026 22:22:23 +0300</pubDate>
+            <sparkle:version>31</sparkle:version>
             <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Focus Desk 0.7.4
+            <description sparkle:format="markdown"><![CDATA[# Focus Desk 0.7.4 (31)
 
-- In Flow, use **+** to add a section or task to a project, or a subtask to a task. The parent keeps its timer, daily goal and Journal.
-- Each Flow card shows the next unfinished step and today's progress. Start or pause the timer on the card. Reaching a daily goal leaves the task open until you mark it done.
-- Switch between Flow, Board and Map without losing your selected task. Drag cards between columns on the Board to change their status or reorder them within a column.
-- The sidebar now highlights the active page, uses simpler icons and keeps task counts visible when you narrow the panel.
+- The collapsed sidebar now uses the same icons and selection highlight as the expanded sidebar. Hover over an icon or a colored tag to see its name.
+- Click a colored tag to see its tasks. You can switch between light and dark themes at the bottom of the sidebar.
+- Click the Focus Desk logo or the arrow beside it to expand the sidebar again.
 
 Personal update for Apple Silicon Macs running macOS 14 or later.
 ]]></description>
-            <enclosure url="https://github.com/dgilmano/focus-desk/releases/download/personal-v0.7.4-30/FocusDesk-0.7.4-30-arm64-personal.zip" length="5117137" type="application/octet-stream" sparkle:edSignature="wgFpVRWJv6Eq0dmjjrKUa0NRdJZLu67A2ApiXFcIja0A9W99IkCWqn3pGYTNCBJ+AfHQSkF/yDHGlXKo8SEVAw=="></enclosure>
+            <enclosure url="https://github.com/dgilmano/focus-desk/releases/download/personal-v0.7.4-31/FocusDesk-0.7.4-31-arm64-personal.zip" length="5114813" type="application/octet-stream" sparkle:edSignature="kX5muzdVsExUvX8duhi5hX9cbvgt5GJ1WFhIEysnMmoUBSpwA398U/f5Q0R/RgascYazVQk4nOKXqQrmNhxJAA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Zb15Rnb8d21Qcpkwt7UCzCkV3s8EsyNtnrRyU1zISZuMceO9Vk/kQ2WJUycfR+vUDnAuQfYjyHJm5Sfjs13GAw==
-length: 1922
+edSignature: fi7Cy32tfMzggydHqAnqEA/Pp98gyzFR+DwJPfjyu63Zz/J2StKZcudreXj6x9r3cLTtBCZ9/4+zQjhpfYv4DA==
+length: 1671
 -->
