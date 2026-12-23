@@ -321,23 +321,24 @@ struct MainDeskView: View {
     }
 
     private var sidebar: some View {
-        ZStack(alignment: .topTrailing) {
+        let inset: CGFloat = sidebarWidth < 154 ? 4 : 9
+        return ZStack(alignment: .topTrailing) {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(FocusDeskStyle.groupedBackground)
+                .fill(FocusDeskStyle.sidebarBackground)
                 .padding(.leading, 4)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
 
             VStack(alignment: .leading, spacing: 14) {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack(spacing: 7) {
                             Image(nsImage: FocusDeskBrand.mark)
                                 .resizable().interpolation(.high)
                                 .frame(width: 28, height: 28)
                                 .accessibilityHidden(true)
                             Text("Focus Desk")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
@@ -348,7 +349,7 @@ struct MainDeskView: View {
                         FocusDeskSidebarSection(title: "Focus") {
                             FocusDeskSidebarButton(
                                 title: "Desk",
-                                systemImage: "circle.dashed",
+                                icon: .symbol("house"),
                                 isSelected: selectedSection == .desk,
                                 count: activeTasks.count
                             ) {
@@ -358,7 +359,7 @@ struct MainDeskView: View {
 
                             FocusDeskSidebarButton(
                                 title: "Day tracker",
-                                systemImage: "rectangle.split.3x1",
+                                icon: .symbol("clock"),
                                 isSelected: selectedSection == .dayMap
                             ) {
                                 selectedSection = .dayMap
@@ -368,7 +369,7 @@ struct MainDeskView: View {
                         FocusDeskSidebarSection(title: "Manage") {
                             FocusDeskSidebarButton(
                                 title: "New Task",
-                                systemImage: "plus.square.on.square",
+                                icon: .symbol("plus.square"),
                                 isSelected: selectedSection == .newTask
                             ) {
                                 selectedSection = .newTask
@@ -377,7 +378,7 @@ struct MainDeskView: View {
 
                             FocusDeskSidebarButton(
                                 title: "Tasks",
-                                systemImage: "tray.full",
+                                icon: .symbol("checklist"),
                                 isSelected: selectedSection == .tasks,
                                 count: activeTasks.count
                             ) {
@@ -386,7 +387,7 @@ struct MainDeskView: View {
 
                             FocusDeskSidebarButton(
                                 title: "Completed",
-                                systemImage: "checkmark.circle",
+                                icon: .symbol("checkmark.circle"),
                                 isSelected: selectedSection == .completed,
                                 count: completedTasks.count
                             ) {
@@ -395,7 +396,7 @@ struct MainDeskView: View {
 
                             FocusDeskSidebarButton(
                                 title: "Summary",
-                                systemImage: "chart.bar.xaxis",
+                                icon: .symbol("chart.bar"),
                                 isSelected: selectedSection == .summary,
                                 count: journalEntriesTodayCount
                             ) {
@@ -410,18 +411,19 @@ struct MainDeskView: View {
                                 ForEach(sidebarTagItems) { item in
                                     let palette = TaskTagPalette.palette(for: item.tag.colorName)
 
-                                    FocusDeskSidebarTagButton(
+                                    FocusDeskSidebarButton(
                                         title: item.tag.name,
+                                        icon: .tag(fill: palette.background, border: palette.foreground),
                                         isSelected: selectedSection == .tag(item.normalizedName),
-                                        count: item.activeTaskCount,
-                                        dotColor: palette.background,
-                                        dotBorderColor: palette.foreground
+                                        count: item.activeTaskCount
                                     ) {
                                         selectedSection = .tag(item.normalizedName)
                                     }
                                 }
 
-                                FocusDeskSidebarAllTagsButton(
+                                FocusDeskSidebarButton(
+                                    title: "All Tags...",
+                                    icon: .symbol("tag"),
                                     isSelected: selectedSection == .allTags,
                                     count: activeTaggedTasks.count
                                 ) {
@@ -437,12 +439,14 @@ struct MainDeskView: View {
                 CloudAccountSidebarView(
                     displayName: googleAccountDisplayName,
                     email: googleAccountEmail,
+                    showsAvatar: sidebarWidth >= 166,
                     isConfigured: !googleOAuthClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ) {
                     showingGoogleCloudSettings = true
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, inset + 4)
+            .padding(.trailing, inset)
             .padding(.bottom, 18)
             .clipped()
 
@@ -1688,6 +1692,7 @@ private struct ManageTaskRow: View {
 private struct CloudAccountSidebarView: View {
     var displayName: String
     var email: String
+    var showsAvatar: Bool
     var isConfigured: Bool
     var action: () -> Void
 
@@ -1715,30 +1720,32 @@ private struct CloudAccountSidebarView: View {
         VStack(spacing: 10) {
             Rectangle()
                 .fill(FocusDeskStyle.hairline)
-                .frame(height: 1)
+                .frame(height: 0.65)
+                .padding(.horizontal, 6)
 
             Button(action: action) {
-                HStack(spacing: 10) {
-                    accountAvatar
+                HStack(spacing: 7) {
+                    if showsAvatar { accountAvatar }
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.primary)
+                            .minimumScaleFactor(0.88)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
                         Text(subtitle)
                             .font(.system(size: 11, weight: .regular))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(FocusDeskStyle.sidebarSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
 
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8)
-                .frame(height: 54)
+                .padding(.horizontal, 6)
+                .frame(height: 42)
                 .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -1753,15 +1760,15 @@ private struct CloudAccountSidebarView: View {
 
             if isConnected {
                 Text(initials)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
             } else {
                 Image(systemName: "person.crop.circle")
-                    .font(.system(size: 21, weight: .regular))
+                    .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 38, height: 38)
+        .frame(width: 28, height: 28)
     }
 
     private var initials: String {

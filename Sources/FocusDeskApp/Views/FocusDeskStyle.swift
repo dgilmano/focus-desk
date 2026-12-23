@@ -16,6 +16,10 @@ enum FocusDeskStyle {
     static let focusDivider = adaptiveColor(light: 0xCBD4DE, dark: 0x475668)
     static let sectionHeadingForeground = adaptiveColor(light: 0x536478, dark: 0xACBBCC)
 
+    static let sidebarBackground = adaptiveColor(light: 0xF9F9FA, dark: 0x222B36)
+    static let sidebarMuted = adaptiveColor(light: 0x767981, dark: 0xA5B0BE)
+    static let sidebarSecondary = adaptiveColor(light: 0x75767E, dark: 0xACB6C4)
+
     static let deskActionBlue = adaptiveColor(light: 0x496F97, dark: 0x4D7299)
     static let newTaskBlue = Color(red: 41 / 255, green: 84 / 255, blue: 237 / 255)
     static let navigationAccent = adaptiveColor(light: 0x436B92, dark: 0x9FC2E4)
@@ -135,7 +139,7 @@ struct FocusDeskSidebarSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             sectionHeader
 
             if isSectionExpanded {
@@ -149,9 +153,10 @@ struct FocusDeskSidebarSection<Content: View>: View {
 
     private var sectionHeader: some View {
         HStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(FocusDeskStyle.sectionHeadingForeground)
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .medium))
+                .tracking(0.6)
+                .foregroundStyle(FocusDeskStyle.sidebarMuted)
 
             Spacer(minLength: 0)
 
@@ -163,7 +168,7 @@ struct FocusDeskSidebarSection<Content: View>: View {
                 } label: {
                     Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .regular))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(FocusDeskStyle.sidebarMuted)
                         .frame(width: 16, height: 16)
                         .contentShape(Rectangle())
                 }
@@ -171,7 +176,8 @@ struct FocusDeskSidebarSection<Content: View>: View {
                 .help(isExpanded.wrappedValue ? "Collapse \(title)" : "Expand \(title)")
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 10)
+        .padding(.trailing, 8)
         .frame(height: 18)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -191,166 +197,79 @@ struct FocusDeskSidebarSection<Content: View>: View {
 }
 
 struct FocusDeskSidebarButton: View {
+    enum Icon {
+        case symbol(String)
+        case tag(fill: Color, border: Color)
+    }
+
     var title: String
-    var systemImage: String
-    var isSelected: Bool = false
+    var icon: Icon
+    var isSelected: Bool
     var count: Int?
-    var iconColor = FocusDeskStyle.navigationAccent
-    var swatchColor: Color?
-    var swatchBorderColor: Color?
     var action: () -> Void
+    @State private var isHovered = false
+
+    private static let label = FocusDeskStyle.adaptiveColor(light: 0x50525A, dark: 0xC6CDD6)
+    private static let activeLabel = FocusDeskStyle.adaptiveColor(light: 0x18191B, dark: 0xF9FAFB)
+    private static let activeFill = FocusDeskStyle.adaptiveColor(light: 0xFFFFFF, dark: 0x364251)
+    private static let activeBorder = FocusDeskStyle.adaptiveColor(light: 0xDFE1E5, dark: 0x475464)
+    private static let hoverFill = FocusDeskStyle.adaptiveColor(light: 0xEFEFF1, dark: 0x2C3743)
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7.5, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 4) {
                 sidebarIcon
-
-                Text(title)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 6)
-
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(FocusDeskStyle.selectedBackground)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private var sidebarIcon: some View {
-        if let swatchColor {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(swatchColor)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke((swatchBorderColor ?? iconColor).opacity(0.34), lineWidth: 0.8)
-                }
-                .frame(width: 12, height: 12)
-                .frame(width: 16, height: 16)
-        } else {
-            Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .regular))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(iconColor)
-                .frame(width: 16, height: 16)
-        }
-    }
-}
-
-struct FocusDeskSidebarTagButton: View {
-    var title: String
-    var isSelected: Bool = false
-    var count: Int?
-    var dotColor: Color
-    var dotBorderColor: Color?
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(dotColor)
-                    .overlay {
-                        Circle()
-                            .stroke((dotBorderColor ?? dotColor).opacity(0.28), lineWidth: 0.7)
-                    }
-                    .frame(width: 12, height: 12)
                     .frame(width: 16, height: 16)
+                    .padding(.trailing, 4)
 
                 Text(title)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.86)
                     .truncationMode(.tail)
-
-                Spacer(minLength: 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let count {
                     Text("\(count)")
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(FocusDeskStyle.sidebarMuted)
                         .monospacedDigit()
+                        .fixedSize()
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
+            .foregroundStyle(isSelected ? Self.activeLabel : Self.label)
+            .padding(.leading, 9)
+            .padding(.trailing, 10)
+            .frame(height: 28)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(FocusDeskStyle.selectedBackground)
+                    shape.fill(Self.activeFill)
+                        .shadow(color: .black.opacity(0.05), radius: 1.5, y: 1)
+                        .overlay { shape.strokeBorder(Self.activeBorder, lineWidth: 0.7) }
+                } else if isHovered {
+                    shape.fill(Self.hoverFill)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
-}
 
-struct FocusDeskSidebarAllTagsButton: View {
-    var title: String = "All Tags..."
-    var isSelected: Bool = false
-    var count: Int?
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.primary.opacity(0.9), lineWidth: 1.4)
-                        .frame(width: 12, height: 12)
-                        .offset(x: -3)
-
-                    Circle()
-                        .stroke(Color.primary.opacity(0.9), lineWidth: 1.4)
-                        .frame(width: 12, height: 12)
-                        .offset(x: 3)
-                }
-                .frame(width: 16, height: 16)
-
-                Text(title)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 6)
-
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(FocusDeskStyle.selectedBackground)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    @ViewBuilder private var sidebarIcon: some View {
+        switch icon {
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: 12.5))
+                .symbolRenderingMode(.monochrome)
+        case .tag(let fill, let border):
+            Circle()
+                .fill(fill)
+                .overlay { Circle().stroke(border.opacity(0.44), lineWidth: 0.8) }
+                .frame(width: 10, height: 10)
         }
-        .buttonStyle(.plain)
     }
 }
 
