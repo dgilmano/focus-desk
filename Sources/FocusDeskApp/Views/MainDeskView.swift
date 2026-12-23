@@ -113,6 +113,7 @@ struct MainDeskView: View {
     private var googleAccountEmail = ""
 
     @FocusState private var noteFocused: Bool
+    @FocusState private var sidebarExpansionFocused: Bool
 
     private let router = DeskRouter()
     #if DEBUG
@@ -125,8 +126,6 @@ struct MainDeskView: View {
     private let maxSidebarWidth = 260.0
     private let sidebarCollapseThreshold = 72.0
     private let collapsedSidebarWidth = 58.0
-    private let collapsedSidebarBackgroundTopPadding = 62.0
-    private let collapsedSidebarControlTopPadding = 74.0
 
     private var activeTasks: [FocusTask] {
         tasks
@@ -347,91 +346,21 @@ struct MainDeskView: View {
                         .padding(.top, 42)
 
                         FocusDeskSidebarSection(title: "Focus") {
-                            FocusDeskSidebarButton(
-                                title: "Desk",
-                                icon: .symbol("house"),
-                                isSelected: selectedSection == .desk,
-                                count: activeTasks.count
-                            ) {
-                                selectedSection = .desk
-                                ensureValidSelection()
-                            }
-
-                            FocusDeskSidebarButton(
-                                title: "Day tracker",
-                                icon: .symbol("clock"),
-                                isSelected: selectedSection == .dayMap
-                            ) {
-                                selectedSection = .dayMap
-                            }
+                            focusButtons()
                         }
 
                         FocusDeskSidebarSection(title: "Manage") {
-                            FocusDeskSidebarButton(
-                                title: "New Task",
-                                icon: .symbol("plus.square"),
-                                isSelected: selectedSection == .newTask
-                            ) {
-                                selectedSection = .newTask
-                            }
-                            .keyboardShortcut("n", modifiers: [.command])
-
-                            FocusDeskSidebarButton(
-                                title: "Tasks",
-                                icon: .symbol("checklist"),
-                                isSelected: selectedSection == .tasks,
-                                count: activeTasks.count
-                            ) {
-                                selectedSection = .tasks
-                            }
-
-                            FocusDeskSidebarButton(
-                                title: "Completed",
-                                icon: .symbol("checkmark.circle"),
-                                isSelected: selectedSection == .completed,
-                                count: completedTasks.count
-                            ) {
-                                selectedSection = .completed
-                            }
-
-                            FocusDeskSidebarButton(
-                                title: "Summary",
-                                icon: .symbol("chart.bar"),
-                                isSelected: selectedSection == .summary,
-                                count: journalEntriesTodayCount
-                            ) {
-                                selectedSection = .summary
-                            }
+                            manageButtons()
                         }
 
                         FocusDeskSidebarSection(title: "Tags", isExpanded: $isTagsSidebarSectionExpanded) {
-                            if sidebarTagItems.isEmpty {
+                            let items = sidebarTagItems
+                            if items.isEmpty {
                                 SidebarEmptyLabel("No tags yet")
                             } else {
-                                ForEach(sidebarTagItems) { item in
-                                    let palette = TaskTagPalette.palette(for: item.tag.colorName)
-
-                                    FocusDeskSidebarButton(
-                                        title: item.tag.name,
-                                        icon: .tag(fill: palette.background, border: palette.foreground),
-                                        isSelected: selectedSection == .tag(item.normalizedName),
-                                        count: item.activeTaskCount
-                                    ) {
-                                        selectedSection = .tag(item.normalizedName)
-                                    }
-                                }
-
-                                FocusDeskSidebarButton(
-                                    title: "All Tags...",
-                                    icon: .symbol("tag"),
-                                    isSelected: selectedSection == .allTags,
-                                    count: activeTaggedTasks.count
-                                ) {
-                                    selectedSection = .allTags
-                                }
+                                tagButtons(items)
                             }
                         }
-
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -462,222 +391,231 @@ struct MainDeskView: View {
         .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var collapsedSidebar: some View {
-        ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(FocusDeskStyle.groupedBackground)
-                .padding(.leading, 4)
-                .padding(.top, collapsedSidebarBackgroundTopPadding)
-                .padding(.bottom, 8)
+    @ViewBuilder
+    private func focusButtons(collapsedHeight: CGFloat? = nil) -> some View {
+        FocusDeskSidebarButton(
+            collapsedHeight: collapsedHeight,
+            title: "Desk",
+            icon: .symbol("house"),
+            isSelected: selectedSection == .desk,
+            count: collapsedHeight == nil ? activeTasks.count : nil
+        ) {
+            selectedSection = .desk
+            ensureValidSelection()
+        }
 
-            VStack(spacing: 0) {
-                sidebarToggleButton(systemImage: "sidebar.right") {
-                    showSidebar()
-                }
-                .frame(width: 34, height: 34)
-                .padding(.top, collapsedSidebarControlTopPadding)
+        FocusDeskSidebarButton(
+            collapsedHeight: collapsedHeight,
+            title: "Day tracker",
+            icon: .symbol("clock"),
+            isSelected: selectedSection == .dayMap
+        ) {
+            selectedSection = .dayMap
+        }
+    }
 
-                Rectangle()
-                    .fill(FocusDeskStyle.hairline)
-                    .frame(width: 34, height: 1)
-                    .padding(.top, 12)
-                    .padding(.bottom, 14)
+    @ViewBuilder
+    private func manageButtons(collapsedHeight: CGFloat? = nil) -> some View {
+        FocusDeskSidebarButton(
+            collapsedHeight: collapsedHeight,
+            title: "New Task",
+            icon: .symbol("plus.square"),
+            isSelected: selectedSection == .newTask
+        ) {
+            selectedSection = .newTask
+        }
+        .keyboardShortcut("n", modifiers: [.command])
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    collapsedSidebarNavigation
-                        .padding(.vertical, 2)
-                        .frame(maxWidth: .infinity)
-                }
-                .frame(maxWidth: .infinity)
+        FocusDeskSidebarButton(
+            collapsedHeight: collapsedHeight,
+            title: "Tasks",
+            icon: .symbol("checklist"),
+            isSelected: selectedSection == .tasks,
+            count: collapsedHeight == nil ? activeTasks.count : nil
+        ) {
+            selectedSection = .tasks
+        }
 
-                Spacer(minLength: 12)
+        FocusDeskSidebarButton(
+            collapsedHeight: collapsedHeight,
+            title: "Completed",
+            icon: .symbol("checkmark.circle"),
+            isSelected: selectedSection == .completed,
+            count: collapsedHeight == nil ? completedTasks.count : nil
+        ) {
+            selectedSection = .completed
+        }
 
-                collapsedSidebarIconButton(
-                    title: googleAccountDisplayName.isEmpty ? "Google Account" : googleAccountDisplayName,
-                    systemImage: googleOAuthClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "person.crop.circle" : "person.crop.circle.fill",
-                    isSelected: false,
-                    iconColor: .secondary
-                ) {
-                    showingGoogleCloudSettings = true
-                }
-                .padding(.bottom, 18)
+        FocusDeskSidebarButton(
+            collapsedHeight: collapsedHeight,
+            title: "Summary",
+            icon: .symbol("chart.bar"),
+            isSelected: selectedSection == .summary,
+            count: collapsedHeight == nil ? journalEntriesTodayCount : nil
+        ) {
+            selectedSection = .summary
+        }
+    }
+
+    @ViewBuilder
+    private func tagButtons(_ items: [SidebarTagItem], collapsedHeight: CGFloat? = nil) -> some View {
+        ForEach(items) { item in
+            let palette = TaskTagPalette.palette(for: item.tag.colorName)
+
+            FocusDeskSidebarButton(
+                collapsedHeight: collapsedHeight,
+                title: item.tag.name,
+                icon: .tag(fill: palette.background, border: palette.foreground),
+                isSelected: selectedSection == .tag(item.normalizedName),
+                count: item.activeTaskCount
+            ) {
+                selectedSection = .tag(item.normalizedName)
             }
-            .padding(.horizontal, 8)
+        }
 
-            sidebarResizeHandle(topPadding: collapsedSidebarBackgroundTopPadding)
+        FocusDeskSidebarButton(
+            collapsedHeight: collapsedHeight,
+            title: "All Tags...",
+            icon: .symbol("tag"),
+            isSelected: selectedSection == .allTags,
+            count: collapsedHeight == nil ? activeTaggedTasks.count : nil
+        ) {
+            selectedSection = .allTags
+        }
+    }
+
+    private var collapsedSidebar: some View {
+        GeometryReader { bounds in
+            let compact = bounds.size.height < 598
+            // Reserve space for the logo, footer, dividers and insets. Four tags fit
+            // alongside six destinations and All Tags. Longer lists scroll independently.
+            let pitch = min(42, max(28, (bounds.size.height - (compact ? 208 : 249)) / 11))
+            let buttonHeight = min(36, pitch - 2)
+            let topInset: CGFloat = compact ? 34 : 40
+            let logoHeight: CGFloat = compact ? 46 : 53
+            let gap: CGFloat = compact ? 7 : 10
+
+            VStack(spacing: gap) {
+                collapsedSidebarLogo(compact: compact, height: logoHeight)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: pitch - buttonHeight) {
+                        focusButtons(collapsedHeight: buttonHeight)
+                        collapsedSidebarDivider
+                        manageButtons(collapsedHeight: buttonHeight)
+
+                        if isTagsSidebarSectionExpanded {
+                            let items = sidebarTagItems
+                            if !items.isEmpty {
+                                collapsedSidebarDivider
+                                tagButtons(items, collapsedHeight: buttonHeight)
+                            }
+                        }
+                    }
+                    .padding(.vertical, compact ? 7 : 9)
+                    .frame(width: 51)
+                }
+                .frame(width: 51)
+                .background { collapsedSidebarPanel }
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.025), radius: 2, y: 1)
+
+                collapsedSidebarFooter(compact: compact)
+            }
+            .padding(.leading, 6)
+            .padding(.top, topInset)
+            .padding(.bottom, 10)
+            .frame(width: collapsedSidebarWidth, height: bounds.size.height, alignment: .topLeading)
+            .overlay(alignment: .trailing) {
+                sidebarResizeHandle(topPadding: topInset + logoHeight + gap)
+            }
         }
         .frame(width: collapsedSidebarWidth)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var collapsedSidebarNavigation: some View {
-        VStack(spacing: 8) {
-            collapsedSidebarIconButton(
-                title: "Desk",
-                systemImage: "circle.dashed",
-                isSelected: selectedSection == .desk
-            ) {
-                selectedSection = .desk
-                ensureValidSelection()
-            }
-
-            collapsedSidebarIconButton(
-                title: "Day tracker",
-                systemImage: "rectangle.split.3x1",
-                isSelected: selectedSection == .dayMap
-            ) {
-                selectedSection = .dayMap
-            }
-
-            Rectangle()
-                .fill(FocusDeskStyle.hairline)
-                .frame(width: 24, height: 1)
-                .padding(.vertical, 4)
-
-            collapsedSidebarIconButton(
-                title: "New Task",
-                systemImage: "plus.square.on.square",
-                isSelected: selectedSection == .newTask
-            ) {
-                selectedSection = .newTask
-            }
-            .keyboardShortcut("n", modifiers: [.command])
-
-            collapsedSidebarIconButton(
-                title: "Tasks",
-                systemImage: "tray.full",
-                isSelected: selectedSection == .tasks
-            ) {
-                selectedSection = .tasks
-            }
-
-            collapsedSidebarIconButton(
-                title: "Completed",
-                systemImage: "checkmark.circle",
-                isSelected: selectedSection == .completed
-            ) {
-                selectedSection = .completed
-            }
-
-            collapsedSidebarIconButton(
-                title: "Summary",
-                systemImage: "chart.bar.xaxis",
-                isSelected: selectedSection == .summary
-            ) {
-                selectedSection = .summary
-            }
-
-            if isTagsSidebarSectionExpanded && !sidebarTagItems.isEmpty {
-                Rectangle()
-                    .fill(FocusDeskStyle.hairline)
-                    .frame(width: 24, height: 1)
-                    .padding(.vertical, 4)
-
-                ForEach(sidebarTagItems) { item in
-                    let palette = TaskTagPalette.palette(for: item.tag.colorName)
-
-                    collapsedSidebarDotButton(
-                        title: item.tag.name,
-                        isSelected: selectedSection == .tag(item.normalizedName),
-                        dotColor: palette.background,
-                        borderColor: palette.foreground
-                    ) {
-                        selectedSection = .tag(item.normalizedName)
-                    }
+    private func collapsedSidebarLogo(compact: Bool, height: CGFloat) -> some View {
+        let size: CGFloat = compact ? 30 : 34
+        return Button(action: showSidebar) {
+            Image(nsImage: FocusDeskBrand.mark)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+                .frame(width: 51, height: height)
+                .background { collapsedSidebarPanel }
+                .overlay(alignment: .trailing) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(FocusDeskStyle.adaptiveColor(light: 0x52545B, dark: 0xCFD8E3))
+                        .frame(width: 19, height: 19)
+                        .background {
+                            Circle()
+                                .fill(FocusDeskStyle.sidebarActiveFill)
+                                .overlay {
+                                    Circle().strokeBorder(
+                                        FocusDeskStyle.adaptiveColor(light: 0xDBDFE5, dark: 0x475464),
+                                        lineWidth: 0.7
+                                    )
+                                }
+                                .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+                        }
+                        .overlay {
+                            if sidebarExpansionFocused {
+                                Circle().stroke(Color.accentColor, lineWidth: 2)
+                            }
+                        }
+                        .offset(x: 8.5)
                 }
-
-                collapsedSidebarAllTagsButton(
-                    isSelected: selectedSection == .allTags
-                ) {
-                    selectedSection = .allTags
-                }
-            }
-        }
-    }
-
-    private func collapsedSidebarIconButton(
-        title: String,
-        systemImage: String,
-        isSelected: Bool,
-        iconColor: Color = FocusDeskStyle.navigationAccent,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .regular))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(iconColor)
-                .frame(width: 32, height: 32)
-                .background {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(FocusDeskStyle.selectedBackground)
-                    }
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.trailing, 9)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(title)
+        .focused($sidebarExpansionFocused)
+        .focusEffectDisabled()
+        .help("Show Sidebar")
+        .accessibilityLabel("Show Sidebar")
+        .padding(.trailing, -9)
     }
 
-    private func collapsedSidebarDotButton(
-        title: String,
-        isSelected: Bool,
-        dotColor: Color,
-        borderColor: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Circle()
-                .fill(dotColor)
-                .overlay {
-                    Circle()
-                        .stroke(borderColor.opacity(0.34), lineWidth: 0.8)
-                }
-                .frame(width: 15, height: 15)
-                .frame(width: 32, height: 32)
-                .background {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(FocusDeskStyle.selectedBackground)
-                    }
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private func collapsedSidebarFooter(compact: Bool) -> some View {
+        let configured = !googleOAuthClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(spacing: 3) {
+            FocusDeskSidebarButton(
+                collapsedHeight: compact ? 27 : 33,
+                title: isDarkTheme ? "Switch to Light Theme" : "Switch to Dark Theme",
+                icon: .symbol(isDarkTheme ? "sun.max" : "moon"),
+                isSelected: false
+            ) {
+                isDarkTheme.toggle()
+            }
+            FocusDeskSidebarButton(
+                collapsedHeight: compact ? 28 : 34,
+                title: googleAccountDisplayName.isEmpty ? "Google Account" : googleAccountDisplayName,
+                icon: .account(configured: configured),
+                isSelected: false
+            ) {
+                showingGoogleCloudSettings = true
+            }
         }
-        .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(title)
+        .padding(.vertical, compact ? 5 : 7)
+        .frame(width: 51)
+        .background { collapsedSidebarPanel }
     }
 
-    private func collapsedSidebarAllTagsButton(
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .stroke(Color.primary.opacity(0.9), lineWidth: 1.4)
-                    .frame(width: 13, height: 13)
-                    .offset(x: -3)
+    private var collapsedSidebarPanel: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let highlight = Color.white.opacity(isDarkTheme ? 0.035 : 0.40)
+        return shape.fill(FocusDeskStyle.sidebarBackground)
+            .overlay {
+                shape.fill(LinearGradient(colors: [highlight, .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .overlay { shape.strokeBorder(.white.opacity(isDarkTheme ? 0.09 : 0.94), lineWidth: 0.8) }
+            .shadow(color: .black.opacity(0.035), radius: 2, y: 1)
+    }
 
-                Circle()
-                    .stroke(Color.primary.opacity(0.9), lineWidth: 1.4)
-                    .frame(width: 13, height: 13)
-                    .offset(x: 3)
-            }
-            .frame(width: 32, height: 32)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(FocusDeskStyle.selectedBackground)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .help("All Tags...")
-        .accessibilityLabel("All Tags")
+    private var collapsedSidebarDivider: some View {
+        Capsule()
+            .fill(FocusDeskStyle.adaptiveColor(light: 0xDBDEE3, dark: 0x414E5E))
+            .frame(width: 23, height: 0.75)
+            .padding(.vertical, 4)
     }
 
     private func sidebarResizeHandle(topPadding: Double) -> some View {

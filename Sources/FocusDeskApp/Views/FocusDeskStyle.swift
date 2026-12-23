@@ -17,6 +17,7 @@ enum FocusDeskStyle {
     static let sectionHeadingForeground = adaptiveColor(light: 0x536478, dark: 0xACBBCC)
 
     static let sidebarBackground = adaptiveColor(light: 0xF9F9FA, dark: 0x222B36)
+    static let sidebarActiveFill = adaptiveColor(light: 0xFFFFFF, dark: 0x364251)
     static let sidebarMuted = adaptiveColor(light: 0x767981, dark: 0xA5B0BE)
     static let sidebarSecondary = adaptiveColor(light: 0x75767E, dark: 0xACB6C4)
 
@@ -200,8 +201,10 @@ struct FocusDeskSidebarButton: View {
     enum Icon {
         case symbol(String)
         case tag(fill: Color, border: Color)
+        case account(configured: Bool)
     }
 
+    var collapsedHeight: CGFloat?
     var title: String
     var icon: Icon
     var isSelected: Bool
@@ -211,40 +214,26 @@ struct FocusDeskSidebarButton: View {
 
     private static let label = FocusDeskStyle.adaptiveColor(light: 0x50525A, dark: 0xC6CDD6)
     private static let activeLabel = FocusDeskStyle.adaptiveColor(light: 0x18191B, dark: 0xF9FAFB)
-    private static let activeFill = FocusDeskStyle.adaptiveColor(light: 0xFFFFFF, dark: 0x364251)
     private static let activeBorder = FocusDeskStyle.adaptiveColor(light: 0xDFE1E5, dark: 0x475464)
     private static let hoverFill = FocusDeskStyle.adaptiveColor(light: 0xEFEFF1, dark: 0x2C3743)
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: collapsedHeight == nil ? 7.5 : 9.5, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 4) {
-                sidebarIcon
-                    .frame(width: 16, height: 16)
-                    .padding(.trailing, 4)
-
-                Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.86)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(FocusDeskStyle.sidebarMuted)
-                        .monospacedDigit()
-                        .fixedSize()
+            Group {
+                if let collapsedHeight {
+                    sidebarIcon
+                        .frame(width: 37, height: collapsedHeight)
+                        .accessibilityLabel(title)
+                        .help(title)
+                } else {
+                    expandedLabel
                 }
             }
             .foregroundStyle(isSelected ? Self.activeLabel : Self.label)
-            .padding(.leading, 9)
-            .padding(.trailing, 10)
-            .frame(height: 28)
             .background {
                 if isSelected {
-                    shape.fill(Self.activeFill)
+                    shape.fill(FocusDeskStyle.sidebarActiveFill)
                         .shadow(color: .black.opacity(0.05), radius: 1.5, y: 1)
                         .overlay { shape.strokeBorder(Self.activeBorder, lineWidth: 0.7) }
                 } else if isHovered {
@@ -258,17 +247,55 @@ struct FocusDeskSidebarButton: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    private var expandedLabel: some View {
+        HStack(spacing: 4) {
+            sidebarIcon
+                .frame(width: 16, height: 16)
+                .padding(.trailing, 4)
+
+            Text(title)
+                .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.86)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let count {
+                Text("\(count)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(FocusDeskStyle.sidebarMuted)
+                    .monospacedDigit()
+                    .fixedSize()
+            }
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 10)
+        .frame(height: 28)
+    }
+
     @ViewBuilder private var sidebarIcon: some View {
+        let small = (collapsedHeight ?? 0) < 30
         switch icon {
         case .symbol(let name):
             Image(systemName: name)
-                .font(.system(size: 12.5))
+                .font(.system(size: collapsedHeight == nil ? 12.5 : (small ? 13.5 : 15)))
                 .symbolRenderingMode(.monochrome)
         case .tag(let fill, let border):
+            let diameter: CGFloat = collapsedHeight == nil ? 10 : 11
             Circle()
                 .fill(fill)
-                .overlay { Circle().stroke(border.opacity(0.44), lineWidth: 0.8) }
-                .frame(width: 10, height: 10)
+                .overlay {
+                    Circle().stroke(border.opacity(collapsedHeight == nil ? 0.44 : 0.54),
+                                    lineWidth: collapsedHeight == nil ? 0.8 : 0.9)
+                }
+                .frame(width: diameter, height: diameter)
+        case .account(let configured):
+            let diameter: CGFloat = small ? 25 : 29
+            Image(systemName: configured ? "person.crop.circle.fill" : "person.crop.circle")
+                .font(.system(size: small ? 17 : 19))
+                .foregroundStyle(FocusDeskStyle.sidebarSecondary)
+                .frame(width: diameter, height: diameter)
+                .background(Color.secondary.opacity(0.14), in: Circle())
         }
     }
 }
